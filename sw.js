@@ -4,7 +4,7 @@
  * - Stale-while-revalidate for static assets, fonts and CDN libraries
  * - Never caches Firebase / Firestore API traffic
  */
-const VERSION = 'png-v1.16.9';
+const VERSION = 'png-v1.16.11';
 const SHELL = `${VERSION}-shell`;
 const RUNTIME = `${VERSION}-runtime`;
 
@@ -178,10 +178,12 @@ self.addEventListener('push', (event) => {
   const title = data.title || 'PICK UP N GO';
   const options = {
     body: data.body || 'Ada kemas kini untuk pesanan anda.',
-    icon: data.icon || 'icons/icon-192.png',
-    badge: 'icons/badge-96.png',
+    icon: data.icon || '/icons/icon-192.png',
+    badge: '/icons/badge-96.png',
     tag: data.tag || 'png-update',
     renotify: true,
+    silent: false,
+    timestamp: Date.now(),
     vibrate: [120, 60, 120],
     requireInteraction: !!data.requireInteraction,
     data: { url: data.url || './index.html#/orders' },

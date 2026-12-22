@@ -45,7 +45,8 @@ export function initPWA() {
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (!hadController || reloading) return;
       reloading = true;
-      location.reload();
+      window.dispatchEvent(new Event('png:before-reload'));
+      setTimeout(() => location.reload(), 120);
     });
     window.addEventListener('load', () => {
       navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then((reg) => {

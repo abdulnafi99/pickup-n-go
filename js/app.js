@@ -271,9 +271,56 @@ function onDataChange(topic) {
   safeRefresh(topic);
 }
 
+// ---------------------------------------------------------------------------
+// Theme toggle (Light / Night mode) — floating FAB on the right
+// ---------------------------------------------------------------------------
+const THEME_KEY = 'png_theme';
+const SUN_ICO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>';
+const MOON_ICO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
+
+function currentTheme() {
+  try {
+    const saved = localStorage.getItem(THEME_KEY);
+    if (saved === 'dark' || saved === 'light') return saved;
+  } catch { /* ignore */ }
+  return 'light';
+}
+
+function applyTheme(theme) {
+  const dark = theme === 'dark';
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', dark ? '#111814' : '#244B38');
+  const fab = document.getElementById('theme-fab');
+  if (fab) {
+    fab.innerHTML = dark ? SUN_ICO : MOON_ICO;
+    fab.setAttribute('aria-label', dark ? 'Switch to light mode' : 'Switch to night mode');
+    fab.setAttribute('aria-pressed', String(dark));
+    fab.title = dark ? 'Light mode' : 'Night mode';
+  }
+}
+
+function initThemeFab() {
+  if (document.getElementById('theme-fab')) return;
+  const fab = document.createElement('button');
+  fab.id = 'theme-fab';
+  fab.type = 'button';
+  fab.className = 'theme-fab';
+  fab.addEventListener('click', () => {
+    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    try { localStorage.setItem(THEME_KEY, next); } catch { /* ignore */ }
+    applyTheme(next);
+  });
+  document.body.appendChild(fab);
+  applyTheme(currentTheme());
+}
+
+applyTheme(currentTheme());
+
 async function boot() {
   initPWA();
   initCustomerDrawer();
+  initThemeFab();
   try {
     await Store.init();
   } catch (e) {

@@ -72,12 +72,21 @@ function urlBase64ToUint8Array(base64) {
   return Uint8Array.from([...raw].map((c) => c.charCodeAt(0)));
 }
 
+let cachedVapidKey = null;
 async function vapidKey() {
-  const res = await fetch(API, { headers: { Accept: 'application/json' } });
-  if (!res.ok) throw new Error('Push server not available');
-  const { publicKey } = await res.json();
-  if (!publicKey) throw new Error('Push server not configured');
-  return publicKey;
+  if (cachedVapidKey) return cachedVapidKey;
+  const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), 5000) : null;
+  try {
+    const res = await fetch(API, { headers: { Accept: 'application/json' }, signal: ctrl?.signal });
+    if (!res.ok) throw new Error('Push server not available');
+    const { publicKey } = await res.json();
+    if (!publicKey) throw new Error('Push server not configured');
+    cachedVapidKey = publicKey;
+    return publicKey;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 /**
@@ -151,17 +160,21 @@ export async function refreshSubscription() {
     const reg = await navigator.serviceWorker.ready;
     const sub = await reg.pushManager?.getSubscription();
     const saved = savedSubscription();
-    if (sub && JSON.stringify(sub.toJSON()) !== JSON.stringify(saved)) {
-      localStorage.setItem(SUB_KEY, JSON.stringify(sub.toJSON()));
-    } else if (!sub && saved) {
-      localStorage.removeItem(SUB_KEY);
-    }
-    if (sub && Store.isStaff()) {
-      const key = `${Store.user.id}|${sub.endpoint}`;
-      if (localStorage.getItem(STAFF_SUB_KEY) !== key) {
-        await Store.saveProfile({ pushSub: sub.toJSON() });
-        localStorage.setItem(STAFF_SUB_KEY, key);
+    if (sub) {
+      const json = sub.toJSON();
+      if (JSON.stringify(json) !== JSON.stringify(saved)) {
+        localStorage.setItem(SUB_KEY, JSON.stringify(json));
+        if (navigator.onLine) await attachSubscription(json);
       }
+      if (Store.isStaff() && navigator.onLine) {
+        const key = `${Store.user.id}|${sub.endpoint}`;
+        if (localStorage.getItem(STAFF_SUB_KEY) !== key) {
+          await Store.saveProfile({ pushSub: json });
+          localStorage.setItem(STAFF_SUB_KEY, key);
+        }
+      }
+    } else if (saved) {
+      localStorage.removeItem(SUB_KEY);
     }
   } catch { /* ignore */ }
 }
@@ -184,7 +197,7 @@ const orderUrl = (id) => `${location.pathname}#/order/${id}`;
 
 /** Called after staff/admin change an order's status. Fire-and-forget. */
 export async function pushOrderStatus(order) {
-  if (!order?.pushSub) return false;
+  if (!order?.pushSub || !navigator.onLine) return false;
   try {
     await postPush({ subscription: order.pushSub, kind: 'status', orderId: order.id, status: order.status, pickupTime: order.pickupTime, url: orderUrl(order.id) });
     return true;
@@ -201,7 +214,7 @@ export async function pushOrderStatus(order) {
  * Firestore itself and only alerts once per order. Fire-and-forget.
  */
 export async function notifyStaffNewOrder(orderId) {
-  if (Store.mode !== 'firebase') return false; // demo mode: staff tabs get local alerts
+  if (Store.mode !== 'firebase' || !navigator.onLine) return false; // demo mode: staff tabs get local alerts
   try {
     await postPush({ kind: 'new-order', orderId, url: `${location.pathname}#/staff` });
     return true;
@@ -241,7 +254,7 @@ export async function sendTestNotification() {
 // ---------------------------------------------------------------------------
 export async function showLocal(title, body, url, tag, extra = {}) {
   if (permission() !== 'granted') return false;
-  const opts = { body, tag, renotify: true, icon: 'icons/icon-192.png', badge: 'icons/badge-96.png', data: { url }, vibrate: [120, 60, 120], ...extra };
+  const opts = { body, tag, renotify: true, icon: '/icons/icon-192.png', badge: '/icons/badge-96.png', data: { url }, vibrate: [120, 60, 120], timestamp: Date.now(), silent: false, ...extra };
   try {
     const reg = await navigator.serviceWorker?.getRegistration();
     if (reg) { await reg.showNotification(title, opts); return true; }
@@ -315,6 +328,10 @@ export function startOrderWatcher() {
   known = snapshotMine();
   knownAll = new Set(Store.orders.map((o) => o.id));
   document.addEventListener('pointerdown', unlockSound, { once: true, capture: true });
+  navigator.serviceWorker?.addEventListener('message', (e) => {
+    if (e.data?.type === 'pushsubscriptionchange') refreshSubscription();
+  });
+  window.addEventListener('online', () => { refreshSubscription(); });
 
   Store.on((topic) => {
     // Staff just logged in: register this device for new-order pushes.

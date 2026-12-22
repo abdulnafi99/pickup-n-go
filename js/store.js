@@ -358,6 +358,14 @@ class FirebaseBackend {
       this.auth.useEmulator('http://127.0.0.1:9099', { disableWarnings: true });
       this.db.useEmulator('127.0.0.1', 8085);
       this.storage.useEmulator('127.0.0.1', 9199);
+    } else {
+      // Avoid flaky WebChannel streaming failures (code=unavailable) in iframes,
+      // restrictive proxies, and mobile network handoffs.
+      this.db.settings({
+        experimentalForceLongPolling: true,
+        experimentalAutoDetectLongPolling: false,
+        merge: true,
+      });
     }
     try {
       await this.db.enablePersistence({ synchronizeTabs: true });
@@ -367,11 +375,18 @@ class FirebaseBackend {
     //    Network failures are ignored (offline launch uses the Firestore cache).
     if (!this.emulator) await probeFirestore(this.config);
 
-    // 2) Sign in (anonymous for customers) and load the profile
+    // 2) Gracefully close active streams before a controlled reload or page unload
+    if (!this._unloadBound) {
+      this._unloadBound = true;
+      window.addEventListener('png:before-reload', () => { this.shutdown(); });
+      window.addEventListener('beforeunload', () => { this.unsubscribe(); });
+    }
+
+    // 3) Sign in (anonymous for customers) and load the profile
     await withTimeout(new Promise((resolve, reject) => {
       let first = true;
       this.auth.onAuthStateChanged(async (u) => {
-        if (this.dead) return; // init failed and the app fell back to demo mode
+        if (this.dead || this.shuttingDown) return; // init failed or page is reloading
         try {
           if (!u) {
             this.unsubscribe();
@@ -384,9 +399,11 @@ class FirebaseBackend {
             this.state.orders = [];
           }
           await this.loadUser(u);
+          if (this.dead || this.shuttingDown) return;
           this.subscribe();
           if (first) { first = false; resolve(); } else emit('auth');
         } catch (e) {
+          if (this.shuttingDown) return;
           if (first) reject(friendlyFirebaseError(e, 'auth'));
           else console.error(e);
         }
@@ -396,38 +413,64 @@ class FirebaseBackend {
 
   async loadUser(u) {
     const ref = this.db.collection('users').doc(u.uid);
-    const snap = await ref.get();
-    let data = snap.exists ? snap.data() : null;
+    const local = readJSON(PROFILE_KEY, {});
+    let snap = null;
+    let offline = false;
+    try {
+      snap = await ref.get();
+    } catch (e) {
+      if (e?.code === 'unavailable' || /offline/i.test(e?.message || '')) {
+        offline = true;
+        console.warn('Firestore unavailable while loading profile, using local cache');
+        snap = await ref.get({ source: 'cache' }).catch(() => null);
+      } else {
+        throw e;
+      }
+    }
+    let data = snap?.exists ? snap.data() : null;
     const owner = !u.isAnonymous && (
       OWNER_UIDS.includes(u.uid) ||
       (u.emailVerified && String(u.email || '').toLowerCase() === ADMIN_EMAIL.toLowerCase())
     );
     this.ownerRulesMissing = false;
+    const canWrite = !offline && navigator.onLine;
     if (!data) {
       data = { name: u.displayName || '', phone: '', email: u.email || '', role: 'customer', favourites: [], createdAt: Date.now() };
-      if (owner) {
-        // Only become admin if the published rules agree (server-verified).
-        try {
-          await ref.set({ ...data, role: 'admin' });
-          data.role = 'admin';
-        } catch (e) {
-          console.warn('Owner UID not recognised by the published firestore.rules', e.code);
-          this.ownerRulesMissing = true;
-          await ref.set(data);
+      if (canWrite && snap) {
+        if (owner) {
+          // Only become admin if the published rules agree (server-verified).
+          try {
+            await ref.set({ ...data, role: 'admin' });
+            data.role = 'admin';
+          } catch (e) {
+            if (e?.code === 'unavailable') {
+              console.warn('Firestore unavailable while saving owner profile');
+            } else {
+              console.warn('Owner UID not recognised by the published firestore.rules', e.code);
+              this.ownerRulesMissing = true;
+              await ref.set(data).catch(() => {});
+            }
+          }
+        } else {
+          await ref.set(data).catch((e) => {
+            if (e?.code === 'unavailable') console.warn('Firestore unavailable while saving profile');
+            else throw e;
+          });
         }
-      } else {
-        await ref.set(data);
       }
-    } else if (owner && data.role !== 'admin') {
+    } else if (owner && data.role !== 'admin' && canWrite) {
       try {
         await ref.set({ role: 'admin' }, { merge: true });
         data.role = 'admin';
       } catch (e) {
-        console.warn('Owner UID not recognised by the published firestore.rules', e.code);
-        this.ownerRulesMissing = true;
+        if (e?.code === 'unavailable') {
+          console.warn('Firestore unavailable while promoting owner profile');
+        } else {
+          console.warn('Owner UID not recognised by the published firestore.rules', e.code);
+          this.ownerRulesMissing = true;
+        }
       }
     }
-    const local = readJSON(PROFILE_KEY, {});
     this.state.user = {
       ownerRulesMissing: this.ownerRulesMissing,
       id: u.uid,
@@ -445,6 +488,13 @@ class FirebaseBackend {
     this.subUid = null;
     this.unsubs.forEach((fn) => fn());
     this.unsubs = [];
+  }
+
+  shutdown() {
+    if (this.shuttingDown) return;
+    this.shuttingDown = true;
+    this.unsubscribe();
+    try { this.db?.disableNetwork?.().catch(() => {}); } catch { /* ignore */ }
   }
 
   subscribeOrders(staff, uid, gen) {
