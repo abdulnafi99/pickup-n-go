@@ -411,7 +411,7 @@ export const item = {
     const related = Store.menu.filter((x) => x.category === m.category && x.id !== m.id).slice(0, 6);
     return `<section class="detail ${m.available ? '' : 'soldout'}">
       <div class="detail-top">
-        <button class="icon-btn" data-back aria-label="Back">${icon.back}</button>
+        <button type="button" class="icon-btn" data-back aria-label="Back">${icon.back}</button>
         <div class="detail-actions">
           <button class="icon-btn ${isFav(m.id) ? 'on' : ''}" data-fav="${m.id}" aria-label="Favourite">${isFav(m.id) ? icon.heartFill : icon.heart}</button>
           <button class="icon-btn" data-share aria-label="Share">${icon.share}</button>
@@ -479,7 +479,12 @@ export const item = {
       $$('[data-total]', root).forEach((el) => (el.textContent = money(p)));
       $('[data-qty-out]', root).textContent = itemState.qty;
     };
-    $('[data-back]', root).addEventListener('click', () => (history.length > 1 ? history.back() : ctx.go('#/menu')));
+    $('[data-back]', root).addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (ctx.back) ctx.back('#/menu');
+      else ctx.go('#/menu');
+    });
     root.addEventListener('click', async (e) => {
       const opt = e.target.closest('[data-opt]');
       if (opt) {

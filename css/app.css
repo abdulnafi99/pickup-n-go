@@ -1752,3 +1752,235 @@ body.fcart-show .fcart { transition: transform .42s var(--ease-sheet), opacity .
 @media (prefers-reduced-motion: reduce) {
   .fcard.just-added .fcard-art { animation: none; }
 }
+
+/* ---------- Menu item grid — Bento style -------------------------------- */
+.grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: stretch;
+}
+@media (min-width: 720px) {
+  .grid {
+    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+    gap: 14px;
+  }
+}
+
+.grid > .fcard {
+  padding-top: 0;
+  height: 100%;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  box-shadow: 0 4px 16px rgba(41, 41, 41, .05);
+  overflow: hidden;
+  transition: transform .2s var(--ease), box-shadow .2s var(--ease), border-color .2s var(--ease);
+}
+.grid > .fcard:hover {
+  transform: translateY(-2px);
+  border-color: #E2D4BF;
+  box-shadow: 0 10px 26px rgba(36, 75, 56, .10);
+}
+.grid > .fcard .fcard-link {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.grid > .fcard:active {
+  transform: scale(.98);
+}
+.grid > .fcard .fcard-link:active .fcard-panel {
+  transform: none;
+}
+
+.grid > .fcard .fcard-art {
+  position: relative;
+  top: auto;
+  left: auto;
+  transform: none;
+  width: calc(100% - 16px);
+  margin: 8px 8px 0;
+  aspect-ratio: 4 / 3;
+  border-radius: 16px;
+  background: var(--soft);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px;
+  overflow: hidden;
+  pointer-events: none;
+  transition: transform .3s var(--ease);
+}
+.grid > .fcard .fcard-art:has(.food-photo) {
+  padding: 0;
+}
+.grid > .fcard:hover .fcard-art {
+  transform: none;
+}
+.grid > .fcard .fcard-art > * {
+  transition: transform .3s var(--ease);
+}
+.grid > .fcard:hover .fcard-art > * {
+  transform: scale(1.05);
+}
+.grid > .fcard .food-art {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.grid > .fcard .food-art .food-svg,
+.grid > .fcard .food-svg {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  filter: drop-shadow(0 6px 10px rgba(0, 0, 0, .14));
+}
+.grid > .fcard .food-photo {
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+  margin: 0;
+  border: 0;
+  border-radius: 16px;
+  box-shadow: none;
+  object-fit: cover;
+}
+
+.grid > .fcard .fcard-panel {
+  background: transparent;
+  color: var(--text);
+  border-radius: 0;
+  box-shadow: none;
+  min-height: 0;
+  flex: 1;
+  padding: 10px 12px 12px;
+  display: flex;
+  flex-direction: column;
+}
+.grid > .fcard .fcard-panel h3 {
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--text);
+}
+.grid > .fcard .fcard-panel p {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+  opacity: 1;
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.grid > .fcard .fcard-foot {
+  margin-top: auto;
+  padding-top: 10px;
+  padding-right: 40px;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+.grid > .fcard .price {
+  color: var(--primary);
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: -.01em;
+}
+.grid > .fcard .tag-sold {
+  font-size: 10px;
+  padding: 2px 7px;
+}
+
+.grid > .fcard .fav-btn {
+  top: 14px;
+  right: 14px;
+  width: 30px;
+  height: 30px;
+  background: rgba(255, 255, 255, .92);
+  color: var(--muted);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .08);
+  backdrop-filter: blur(4px);
+}
+.grid > .fcard .fav-btn svg {
+  width: 16px;
+  height: 16px;
+}
+.grid > .fcard .fav-btn.on {
+  color: #e64963;
+  background: #fff;
+}
+
+.grid > .fcard .quick-add {
+  right: 10px;
+  bottom: 10px;
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  background: var(--primary);
+  color: #fff;
+  box-shadow: 0 4px 10px rgba(36, 75, 56, .20);
+}
+.grid > .fcard .quick-add:hover {
+  background: var(--primary-2);
+}
+
+.grid > .fcard.soldout {
+  background: #F4F1EC;
+  border-color: #E7E1D8;
+  box-shadow: none;
+}
+.grid > .fcard.soldout .fcard-panel {
+  background: transparent;
+}
+.grid > .fcard.soldout .fcard-art {
+  background: #EAE5DC;
+  filter: grayscale(.8);
+  opacity: .8;
+}
+.grid > .fcard.soldout .price {
+  color: var(--muted);
+}
+
+.grid > .fcard.just-added {
+  animation: bentoAddedGlow 2s var(--ease-out);
+}
+.grid > .fcard.just-added .fcard-panel {
+  animation: none;
+}
+.grid > .fcard.just-added .fcard-art {
+  animation: bentoAddedArt .7s var(--ease-spring);
+}
+@keyframes bentoAddedGlow {
+  0%  { box-shadow: 0 0 0 0 transparent; border-color: var(--line); }
+  18% { box-shadow: 0 0 0 3px var(--accent), 0 12px 28px rgba(244, 163, 64, .35); border-color: var(--accent); }
+  70% { box-shadow: 0 0 0 2px var(--accent), 0 8px 20px rgba(244, 163, 64, .22); border-color: var(--accent); }
+}
+@keyframes bentoAddedArt {
+  0%  { transform: scale(.92); }
+  60% { transform: scale(1.04); }
+  100% { transform: scale(1); }
+}
+
+@media (hover: none) {
+  .grid > .fcard:hover {
+    transform: none;
+    border-color: var(--line);
+    box-shadow: 0 4px 16px rgba(41, 41, 41, .05);
+  }
+  .grid > .fcard:hover .fcard-art,
+  .grid > .fcard:hover .fcard-art > * {
+    transform: none;
+  }
+  .grid > .fcard .quick-add:hover {
+    background: var(--primary);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .grid > .fcard.just-added,
+  .grid > .fcard.just-added .fcard-art {
+    animation: none;
+  }
+}
+

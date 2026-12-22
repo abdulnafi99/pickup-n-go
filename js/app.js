@@ -151,14 +151,19 @@ function render(fresh = true, opts = {}) {
   if (!view) { go('#/home'); return; }
   if (view === C.home && !localStorage.getItem('png_welcomed')) view = C.welcome;
 
-  const ctx = { path, query, params, go, refresh: (o) => render(false, o) };
+  const goBack = (fallback = '#/menu') => {
+    const target = returnTo || { hash: fallback, scrollY: 0 };
+    pendingReturn = { hash: target.hash, scrollY: target.scrollY, at: Date.now() };
+    go(target.hash);
+  };
+  const ctx = { path, query, params, go, back: goBack, refresh: (o) => render(false, o) };
   const hash = location.hash || '#/home';
   let back = null;
   if (fresh && pendingReturn) {
     if (pendingReturn.hash === hash && Date.now() - pendingReturn.at < 3000) back = pendingReturn;
     pendingReturn = null;
   }
-  if (fresh && view === C.item && current && BROWSE_VIEWS.has(current.view)) {
+  if (fresh && view === C.item && current && (BROWSE_VIEWS.has(current.view) || current.view === C.profile)) {
     returnTo = { hash: current.hash, scrollY: window.scrollY };
   }
   if (fresh) {
