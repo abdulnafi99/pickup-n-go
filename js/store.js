@@ -185,7 +185,11 @@ class LocalBackend {
   }
 
   async loginWithGoogle() {
-    throw new Error('Google Sign-In memerlukan mod Firebase. Aktifkan Google provider di Firebase Console.');
+    throw Object.assign(new Error('Google Sign-In memerlukan mod Firebase. Aktifkan Google provider di Firebase Console.'), { expected: true });
+  }
+
+  async resetPassword() {
+    throw Object.assign(new Error('Tetapan semula kata laluan memerlukan mod Firebase.'), { expected: true });
   }
 
   async logout() {
@@ -508,10 +512,35 @@ class FirebaseBackend {
     try {
       await this.auth.signInWithEmailAndPassword(email.trim(), password);
     } catch (e) {
-      throw new Error(e.code === 'auth/invalid-credential' || e.code === 'auth/wrong-password' ? 'Incorrect email or password.' : e.message);
+      if (e.code === 'auth/invalid-credential' || e.code === 'auth/wrong-password' || e.code === 'auth/user-not-found') {
+        throw Object.assign(
+          new Error('Emel atau kata laluan tidak tepat. Jika akaun ini guna Google, tekan "Log masuk dengan Google" atau guna "Lupa kata laluan?".'),
+          { expected: true, code: e.code }
+        );
+      }
+      if (e.code === 'auth/too-many-requests') {
+        throw Object.assign(new Error('Terlalu banyak percubaan gagal. Sila tunggu sebentar atau guna "Lupa kata laluan?".'), { expected: true, code: e.code });
+      }
+      throw new Error(e.message);
     }
     await this.loadUser(this.auth.currentUser);
     this.subscribe();
+  }
+
+  async resetPassword(email) {
+    const clean = String(email || '').trim();
+    if (!clean) throw Object.assign(new Error('Sila masukkan emel dahulu.'), { expected: true });
+    try {
+      await this.auth.sendPasswordResetEmail(clean);
+    } catch (e) {
+      if (e.code === 'auth/invalid-email') {
+        throw Object.assign(new Error('Format emel tidak sah.'), { expected: true });
+      }
+      if (e.code === 'auth/too-many-requests') {
+        throw Object.assign(new Error('Terlalu banyak permintaan. Sila cuba sebentar lagi.'), { expected: true });
+      }
+      throw new Error(e.message || 'Gagal menghantar emel tetapan semula.');
+    }
   }
 
   async loginWithGoogle() {
@@ -523,19 +552,19 @@ class FirebaseBackend {
       this.subscribe();
     } catch (e) {
       if (e.code === 'auth/popup-closed-by-user' || e.code === 'auth/cancelled-popup-request') {
-        throw new Error('Log masuk Google dibatalkan.');
+        throw Object.assign(new Error('Log masuk Google dibatalkan.'), { expected: true });
       }
       if (e.code === 'auth/popup-blocked') {
-        throw new Error('Pop-up disekat oleh pelayar. Benarkan pop-up dan cuba lagi.');
+        throw Object.assign(new Error('Pop-up disekat oleh pelayar. Benarkan pop-up dan cuba lagi.'), { expected: true });
       }
       if (e.code === 'auth/operation-not-allowed') {
-        throw new Error('Google Sign-In belum diaktifkan. Firebase Console → Authentication → Sign-in method → Google → Enable.');
+        throw Object.assign(new Error('Google Sign-In belum diaktifkan. Firebase Console → Authentication → Sign-in method → Google → Enable.'), { expected: true });
       }
       if (e.code === 'auth/unauthorized-domain') {
-        throw new Error('Domain ini belum dibenarkan. Firebase Console → Authentication → Settings → Authorized domains → tambah domain app.');
+        throw Object.assign(new Error('Domain ini belum dibenarkan. Firebase Console → Authentication → Settings → Authorized domains → tambah domain app.'), { expected: true });
       }
       if (e.code === 'auth/account-exists-with-different-credential') {
-        throw new Error('Emel ini telah didaftarkan menggunakan kaedah log masuk lain (kata laluan).');
+        throw Object.assign(new Error('Emel ini telah didaftarkan menggunakan kaedah log masuk lain (kata laluan).'), { expected: true });
       }
       throw new Error(e.message || 'Log masuk Google gagal.');
     }
@@ -698,6 +727,7 @@ export const Store = {
 
   async login(email, password) { await this.backend.login(email, password); emit('auth'); },
   async loginWithGoogle() { await this.backend.loginWithGoogle(); emit('auth'); },
+  async resetPassword(email) { await this.backend.resetPassword(email); },
   async logout() { await this.backend.logout(); emit('auth'); },
 
   /**
@@ -706,7 +736,7 @@ export const Store = {
    * a fresh guest session. Orders already placed stay with the shop.
    */
   async logoutCustomer() {
-    ['png_profile', 'png_guest_id', 'png_my_orders', 'png_push_sub', 'png_cart', 'png_promo', 'png_special']
+    ['png_welcomed', 'png_profile', 'png_guest_id', 'png_my_orders', 'png_push_sub', 'png_cart', 'png_promo', 'png_special']
       .forEach((k) => { try { localStorage.removeItem(k); } catch { /* ignore */ } });
     try { sessionStorage.removeItem('png_checkout'); } catch { /* ignore */ }
     await this.backend.logout();

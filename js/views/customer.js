@@ -1400,14 +1400,16 @@ function readProfile() {
 export const login = {
   chrome: 'none',
   render(ctx) {
+    const welcomed = !!localStorage.getItem('png_welcomed');
     return `<section class="page login">
-      <div class="page-head"><a href="#/profile" class="icon-btn" aria-label="Back">${icon.back}</a><h1>Staff Login</h1><span></span></div>
+      <div class="page-head">${welcomed ? `<a href="#/profile" class="icon-btn" aria-label="Back">${icon.back}</a>` : '<span></span>'}<h1>Log Masuk</h1><span></span></div>
       <div class="login-hero"><span class="logo-mark lg"><img src="icons/logo-256.png" alt="Selagi Coffee" width="256" height="256" decoding="async"></span><h2>PICK UP N GO</h2><p>Selagi Coffee</p></div>
       <form class="card form" data-login>
         <label class="label" for="l-email">Email</label>
         <input id="l-email" class="input" name="email" type="email" autocomplete="username" required>
         <label class="label" for="l-pass">Password</label>
         <input id="l-pass" class="input" name="password" type="password" autocomplete="current-password" required minlength="6">
+        <button class="link-btn login-forgot" type="button" data-forgot>Lupa kata laluan?</button>
         <button class="btn btn-primary btn-block btn-lg" type="submit">Log In</button>
         <div class="login-divider"><span>atau</span></div>
         <button class="btn btn-google btn-block" type="button" data-google-login>
@@ -1419,26 +1421,36 @@ export const login = {
           </svg>
           Log masuk dengan Google
         </button>
+        <button class="btn btn-accent btn-block login-guest" type="button" data-guest-login>${icon.chevronRight} Masuk sebagai Guest</button>
       </form>
       ${Store.mode === 'demo' ? `<div class="card demo-card">
           <h3>Demo accounts</h3>
           <button class="menu-link" data-fill="admin">${icon.chart} Admin — admin@pickupngo.my / admin123</button>
           <button class="menu-link" data-fill="staff">${icon.scan} Staff — staff@pickupngo.my / staff123</button>
-        </div>` : '<p class="muted center">Accounts are managed in Firebase Authentication. Ask the shop owner for access.</p>'}
+        </div>` : '<p class="muted center">Akaun staff/admin diuruskan dalam Firebase Authentication.</p>'}
       <input type="hidden" data-next value="${esc(ctx.query.next || '')}">
       <a class="btn btn-ghost btn-block" href="#/login?next=%23%2Fadmin" data-admin-login>${icon.store} Admin Login</a>
     </section>`;
   },
   mount(root, ctx) {
     const form = $('[data-login]', root);
+    const markWelcomed = () => {
+      try { localStorage.setItem('png_welcomed', '1'); } catch { /* ignore */ }
+    };
     const afterLogin = () => {
-      if (!Store.isStaff()) {
+      markWelcomed();
+      const next = ctx.query.next;
+      if (next && !Store.isStaff()) {
         toast(Store.user.ownerRulesMissing ? 'Rules Firebase belum mengenali akaun pemilik ini.' : 'Akaun ini tiada akses staff/admin.', 'error', 5000);
         ctx.go('#/admin'); // shows the account's UID and what to fix
         return;
       }
+      if (!Store.isStaff()) {
+        toast(`Selamat datang, ${Store.user.name || Store.user.email}`, 'success');
+        ctx.go('#/home');
+        return;
+      }
       toast(`Welcome, ${Store.user.name || Store.user.email}`, 'success');
-      const next = ctx.query.next;
       ctx.go(next ? decodeURIComponent(next) : Store.isAdmin() ? '#/admin' : '#/staff');
     };
     root.addEventListener('click', (e) => {
@@ -1458,6 +1470,23 @@ export const login = {
       busy(e.currentTarget, async () => {
         await Store.loginWithGoogle();
         afterLogin();
+      });
+    });
+    $('[data-guest-login]', root)?.addEventListener('click', () => {
+      markWelcomed();
+      toast('Masuk sebagai Guest', 'success');
+      ctx.go('#/home');
+    });
+    $('[data-forgot]', root)?.addEventListener('click', (e) => {
+      const email = form.email.value.trim();
+      if (!email) {
+        form.email.focus();
+        toast('Sila masukkan emel dahulu.', 'error');
+        return;
+      }
+      busy(e.currentTarget, async () => {
+        await Store.resetPassword(email);
+        toast(`Pautan tetapan semula kata laluan telah dihantar ke ${email}.`, 'success', 5500);
       });
     });
     $('[data-admin-login]', root)?.addEventListener('click', (e) => {

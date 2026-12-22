@@ -672,12 +672,15 @@ body[data-chrome="none"] .sticky-cta { bottom: calc(14px + var(--safe-b)); }
 .login .btn-lg { margin-top: 18px; }
 .login > .btn + .btn { margin-top: 10px; }
 .login > [data-admin-login] { margin-top: 14px; }
+.login-forgot { display: block; margin: 6px 0 0 auto; justify-self: end; align-self: flex-end; background: none; border: 0; padding: 2px 0; font-size: 13px; font-weight: 600; color: var(--primary); cursor: pointer; }
+.login-forgot:hover { text-decoration: underline; }
 .login-divider { display: flex; align-items: center; gap: 12px; margin: 14px 0 12px; color: var(--muted); font-size: 12px; font-weight: 500; text-transform: uppercase; letter-spacing: .04em; }
 .login-divider::before, .login-divider::after { content: ''; flex: 1; height: 1px; background: var(--line); }
 .btn-google { background: #fff; color: var(--text); border: 1.5px solid var(--line); box-shadow: 0 2px 8px rgba(0, 0, 0, .04); gap: 10px; font-weight: 600; }
 .btn-google:hover { background: #FAF7F2; border-color: #DCD0BC; }
 .btn-google:active { transform: scale(.98); }
 .google-ico { width: 20px; height: 20px; flex-shrink: 0; }
+.login-guest { margin-top: 10px; }
 
 /* ---------- Bottom navigation ------------------------------------------- */
 #bottom-nav { position: fixed; z-index: 50; left: var(--safe-l); right: var(--safe-r); bottom: max(12px, calc(var(--safe-b) + 4px)); display: flex; justify-content: center; pointer-events: none; }

@@ -160,8 +160,9 @@ export async function busy(btn, fn) {
   try {
     return await fn();
   } catch (e) {
-    console.error(e);
-    toast(e.message || 'Something went wrong.', 'error', 4200);
+    if (e?.expected) console.warn(e.message);
+    else console.error(e);
+    toast(e.message || 'Something went wrong.', 'error', e?.expected ? 5500 : 4200);
   } finally {
     btn.disabled = false;
     btn.classList.remove('is-busy');
