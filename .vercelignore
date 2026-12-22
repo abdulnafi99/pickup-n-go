@@ -2,4 +2,6 @@
 firestore.rules
 storage.rules
 firebase.json
+server.js
+.env.example
 *-debug.log
