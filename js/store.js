@@ -358,18 +358,10 @@ class FirebaseBackend {
       this.auth.useEmulator('http://127.0.0.1:9099', { disableWarnings: true });
       this.db.useEmulator('127.0.0.1', 8085);
       this.storage.useEmulator('127.0.0.1', 9199);
-    } else {
-      // Avoid flaky WebChannel streaming failures (code=unavailable) in iframes,
-      // restrictive proxies, and mobile network handoffs.
-      this.db.settings({
-        experimentalForceLongPolling: true,
-        experimentalAutoDetectLongPolling: false,
-        merge: true,
-      });
     }
     try {
-      await this.db.enablePersistence({ synchronizeTabs: true });
-    } catch { /* offline persistence unavailable — fine */ }
+      await withTimeout(this.db.enablePersistence({ synchronizeTabs: true }), 2500, 'persist-timeout');
+    } catch { /* offline persistence unavailable or slow — continue */ }
 
     // 1) Is Cloud Firestore ready? Quick REST probe of the public settings doc.
     //    Network failures are ignored (offline launch uses the Firestore cache).
@@ -411,17 +403,26 @@ class FirebaseBackend {
     }), 15000, 'auth-timeout');
   }
 
-  async loadUser(u) {
+  async loadUser(u, opts = {}) {
     const ref = this.db.collection('users').doc(u.uid);
     const local = readJSON(PROFILE_KEY, {});
+    const isTransient = (e) => (
+      e?.code === 'unavailable' ||
+      e?.code === 'user-timeout' ||
+      e?.code === 'write-timeout' ||
+      /offline/i.test(e?.message || '')
+    );
     let snap = null;
     let offline = false;
     try {
-      snap = await ref.get();
+      snap = opts.background
+        ? await ref.get({ source: 'server' })
+        : await withTimeout(ref.get(), 4000, 'user-timeout');
     } catch (e) {
-      if (e?.code === 'unavailable' || /offline/i.test(e?.message || '')) {
+      if (isTransient(e)) {
+        if (opts.background) return;
         offline = true;
-        console.warn('Firestore unavailable while loading profile, using local cache');
+        console.warn('Firestore slow/unavailable while loading profile, using local cache');
         snap = await ref.get({ source: 'cache' }).catch(() => null);
       } else {
         throw e;
@@ -440,37 +441,38 @@ class FirebaseBackend {
         if (owner) {
           // Only become admin if the published rules agree (server-verified).
           try {
-            await ref.set({ ...data, role: 'admin' });
+            await withTimeout(ref.set({ ...data, role: 'admin' }), 4000, 'write-timeout');
             data.role = 'admin';
           } catch (e) {
-            if (e?.code === 'unavailable') {
-              console.warn('Firestore unavailable while saving owner profile');
+            if (isTransient(e)) {
+              console.warn('Firestore slow/unavailable while saving owner profile');
             } else {
               console.warn('Owner UID not recognised by the published firestore.rules', e.code);
               this.ownerRulesMissing = true;
-              await ref.set(data).catch(() => {});
+              await withTimeout(ref.set(data), 4000, 'write-timeout').catch(() => {});
             }
           }
         } else {
-          await ref.set(data).catch((e) => {
-            if (e?.code === 'unavailable') console.warn('Firestore unavailable while saving profile');
+          await withTimeout(ref.set(data), 4000, 'write-timeout').catch((e) => {
+            if (isTransient(e)) console.warn('Firestore slow/unavailable while saving profile');
             else throw e;
           });
         }
       }
     } else if (owner && data.role !== 'admin' && canWrite) {
       try {
-        await ref.set({ role: 'admin' }, { merge: true });
+        await withTimeout(ref.set({ role: 'admin' }, { merge: true }), 4000, 'write-timeout');
         data.role = 'admin';
       } catch (e) {
-        if (e?.code === 'unavailable') {
-          console.warn('Firestore unavailable while promoting owner profile');
+        if (isTransient(e)) {
+          console.warn('Firestore slow/unavailable while promoting owner profile');
         } else {
           console.warn('Owner UID not recognised by the published firestore.rules', e.code);
           this.ownerRulesMissing = true;
         }
       }
     }
+    const prevRole = this.state.user?.id === u.uid ? this.state.user.role : null;
     this.state.user = {
       ownerRulesMissing: this.ownerRulesMissing,
       id: u.uid,
@@ -481,6 +483,14 @@ class FirebaseBackend {
       favourites: data.favourites || [],
       guest: u.isAnonymous,
     };
+    if (opts.background) {
+      if (this.dead || this.shuttingDown || this.auth.currentUser?.uid !== u.uid) return;
+      if (prevRole !== this.state.user.role) this.subscribe();
+      emit('auth');
+    } else if (offline && navigator.onLine && !this.dead && !this.shuttingDown) {
+      // Refresh profile from server once the connection settles without blocking startup.
+      this.loadUser(u, { background: true }).catch(() => {});
+    }
   }
 
   unsubscribe() {

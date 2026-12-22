@@ -435,15 +435,40 @@ textarea.input { resize: vertical; min-height: 70px; }
 .special { background: var(--soft); border-radius: 12px; padding: 10px 12px; font-size: 13px; margin-top: 10px; }
 
 .sticky-cta {
-  position: fixed; left: calc(12px + var(--safe-l)); right: calc(12px + var(--safe-r)); margin: 0 auto; bottom: calc(var(--nav-h) + 22px + var(--safe-b)); z-index: 40; max-width: 640px;
-  display: flex; align-items: center; justify-content: space-between; gap: 12px; background: var(--card); padding: 10px 10px 10px 20px; border-radius: 999px;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, .14); animation: fadeUp .4s var(--ease);
+  position: fixed; z-index: 40;
+  left: max(14px, calc(var(--safe-l) + 10px));
+  right: calc(max(14px, calc(var(--safe-r) + 10px)) + 46px + 8px);
+  bottom: calc(max(12px, calc(var(--safe-b) + 4px)) + var(--nav-h) + 22px);
+  height: 46px;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  background: var(--card); border: 1px solid var(--line);
+  padding: 4px 4px 4px 16px; border-radius: 999px;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, .12); animation: fadeUp .4s var(--ease);
 }
-body[data-chrome="none"] .sticky-cta { bottom: calc(14px + var(--safe-b)); }
-.sticky-cta > div { display: flex; flex-direction: column; }
-.sticky-cta small { color: var(--muted); font-size: 12px; }
-.sticky-cta strong { font-size: 20px; font-weight: 800; color: var(--primary); }
-.sticky-cta .btn { padding: 0 22px; }
+body[data-chrome="none"] .sticky-cta { bottom: max(14px, calc(var(--safe-b) + 10px)); }
+.sticky-cta > div { display: flex; flex-direction: column; min-width: 0; line-height: 1.1; }
+.sticky-cta small { color: var(--muted); font-size: 10px; line-height: 1.1; white-space: nowrap; }
+.sticky-cta strong { font-size: 15px; line-height: 1.15; font-weight: 800; color: var(--primary); white-space: nowrap; }
+.sticky-cta .btn { min-height: 36px; height: 36px; padding: 0 14px; font-size: 13px; border-radius: 999px; white-space: nowrap; flex-shrink: 0; gap: 4px; }
+.sticky-cta .btn svg { width: 15px; height: 15px; }
+.page:has(.sticky-cta) { padding-bottom: calc(var(--nav-h) + 84px + var(--safe-b)); }
+body[data-chrome="none"] .page:has(.sticky-cta) { padding-bottom: calc(78px + var(--safe-b)); }
+@media (min-width: 560px) {
+  .sticky-cta {
+    left: auto;
+    width: min(360px, calc(100vw - 88px));
+    right: calc(max(14px, calc(var(--safe-r) + 10px)) + 46px + 10px);
+  }
+}
+@media (max-width: 379px) {
+  .sticky-cta { padding: 4px 4px 4px 12px; gap: 8px; }
+  .sticky-cta strong { font-size: 14px; }
+  .sticky-cta .btn { padding: 0 11px; font-size: 12.5px; }
+}
+@media (orientation: landscape) and (max-height: 500px) {
+  .sticky-cta { height: 42px; }
+  .sticky-cta .btn { min-height: 34px; height: 34px; }
+}
 
 /* ---------- Checkout ----------------------------------------------------- */
 .checkout { max-width: 720px; }
