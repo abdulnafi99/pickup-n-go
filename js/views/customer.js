@@ -3,6 +3,7 @@
 // order confirmation, my orders dashboard, profile, login
 // ---------------------------------------------------------------------------
 import { Store, ACTIVE_STATUSES } from '../store.js';
+import { ADMIN_EMAIL } from '../config.js';
 import { Cart, unitPrice, defaultVariant, variantText, priceRange } from '../cart.js';
 
 const priceHTML = (m) => { const r = priceRange(m); return r.max > r.min ? `<small class="from">from</small> ${money(r.min)}` : money(r.min); };
@@ -1363,7 +1364,7 @@ export const profile = {
       const btn = e.currentTarget;
       if (Store.isStaff()) {
         if (!(await confirmDialog(`Log keluar dari ${Store.user.email}?`, { title: 'Log Keluar', ok: 'Log Keluar', danger: true }))) return;
-        return busy(btn, async () => { await Store.logout(); toast('Anda telah log keluar'); ctx.go('#/home'); });
+        return busy(btn, async () => { await Store.logout(); toast('Anda telah log keluar'); ctx.go('#/login'); });
       }
       const ok = await confirmDialog(
         'Nama, telefon, favourite, troli dan senarai pesanan anda akan dipadam dari peranti ini. Pesanan yang sudah dibuat tetap diproses oleh kedai.',
@@ -1376,7 +1377,7 @@ export const profile = {
         Cart.reload();
         window.dispatchEvent(new CustomEvent('cart:change'));
         toast('Anda telah log keluar', 'success');
-        ctx.go('#/home');
+        ctx.go('#/login');
       });
     });
     $('[data-reset]', root)?.addEventListener('click', async () => {
@@ -1401,13 +1402,23 @@ export const login = {
   render(ctx) {
     return `<section class="page login">
       <div class="page-head"><a href="#/profile" class="icon-btn" aria-label="Back">${icon.back}</a><h1>Staff Login</h1><span></span></div>
-      <div class="login-hero"><span class="logo-mark lg">${logoSVG()}</span><h2>PICK UP N GO</h2><p>Admin & staff access</p></div>
+      <div class="login-hero"><span class="logo-mark lg"><img src="icons/logo-256.png" alt="Selagi Coffee" width="256" height="256" decoding="async"></span><h2>PICK UP N GO</h2><p>Selagi Coffee</p></div>
       <form class="card form" data-login>
         <label class="label" for="l-email">Email</label>
         <input id="l-email" class="input" name="email" type="email" autocomplete="username" required>
         <label class="label" for="l-pass">Password</label>
         <input id="l-pass" class="input" name="password" type="password" autocomplete="current-password" required minlength="6">
         <button class="btn btn-primary btn-block btn-lg" type="submit">Log In</button>
+        <div class="login-divider"><span>atau</span></div>
+        <button class="btn btn-google btn-block" type="button" data-google-login>
+          <svg class="google-ico" viewBox="0 0 48 48" aria-hidden="true">
+            <path fill="#FFC107" d="M43.611 20.083H42V20H24v8h11.303c-1.649 4.657-6.08 8-11.303 8-6.627 0-12-5.373-12-12s5.373-12 12-12c3.059 0 5.842 1.154 7.961 3.039l5.657-5.657C34.046 6.053 29.268 4 24 4 12.955 4 4 12.955 4 24s8.955 20 20 20 20-8.955 20-20c0-1.341-.138-2.65-.389-3.917z"/>
+            <path fill="#FF3D00" d="m6.306 14.691 6.571 4.819C14.655 15.108 18.961 12 24 12c3.059 0 5.842 1.154 7.961 3.039l5.657-5.657C34.046 6.053 29.268 4 24 4 16.318 4 9.656 8.337 6.306 14.691z"/>
+            <path fill="#4CAF50" d="M24 44c5.166 0 9.86-1.977 13.409-5.192l-6.19-5.238A11.91 11.91 0 0 1 24 36c-5.202 0-9.619-3.317-11.283-7.946l-6.522 5.025C9.505 39.556 16.227 44 24 44z"/>
+            <path fill="#1976D2" d="M43.611 20.083H42V20H24v8h11.303a12.04 12.04 0 0 1-4.087 5.571l.003-.002 6.19 5.238C36.971 39.205 44 34 44 24c0-1.341-.138-2.65-.389-3.917z"/>
+          </svg>
+          Log masuk dengan Google
+        </button>
       </form>
       ${Store.mode === 'demo' ? `<div class="card demo-card">
           <h3>Demo accounts</h3>
@@ -1415,10 +1426,21 @@ export const login = {
           <button class="menu-link" data-fill="staff">${icon.scan} Staff — staff@pickupngo.my / staff123</button>
         </div>` : '<p class="muted center">Accounts are managed in Firebase Authentication. Ask the shop owner for access.</p>'}
       <input type="hidden" data-next value="${esc(ctx.query.next || '')}">
+      <a class="btn btn-ghost btn-block" href="#/login?next=%23%2Fadmin" data-admin-login>${icon.store} Admin Login</a>
     </section>`;
   },
   mount(root, ctx) {
     const form = $('[data-login]', root);
+    const afterLogin = () => {
+      if (!Store.isStaff()) {
+        toast(Store.user.ownerRulesMissing ? 'Rules Firebase belum mengenali akaun pemilik ini.' : 'Akaun ini tiada akses staff/admin.', 'error', 5000);
+        ctx.go('#/admin'); // shows the account's UID and what to fix
+        return;
+      }
+      toast(`Welcome, ${Store.user.name || Store.user.email}`, 'success');
+      const next = ctx.query.next;
+      ctx.go(next ? decodeURIComponent(next) : Store.isAdmin() ? '#/admin' : '#/staff');
+    };
     root.addEventListener('click', (e) => {
       const f = e.target.closest('[data-fill]');
       if (!f) return;
@@ -1427,17 +1449,27 @@ export const login = {
     });
     form.addEventListener('submit', (e) => {
       e.preventDefault();
-      busy(form.querySelector('button'), async () => {
+      busy(form.querySelector('button[type="submit"]'), async () => {
         await Store.login(form.email.value, form.password.value);
-        if (!Store.isStaff()) {
-          toast(Store.user.ownerRulesMissing ? 'Rules Firebase belum mengenali akaun pemilik ini.' : 'Akaun ini tiada akses staff/admin.', 'error', 5000);
-          ctx.go('#/admin'); // shows the account's UID and what to fix
-          return;
-        }
-        toast(`Welcome, ${Store.user.name || Store.user.email}`, 'success');
-        const next = ctx.query.next;
-        ctx.go(next ? decodeURIComponent(next) : Store.isAdmin() ? '#/admin' : '#/staff');
+        afterLogin();
       });
+    });
+    $('[data-google-login]', root)?.addEventListener('click', (e) => {
+      busy(e.currentTarget, async () => {
+        await Store.loginWithGoogle();
+        afterLogin();
+      });
+    });
+    $('[data-admin-login]', root)?.addEventListener('click', (e) => {
+      if (Store.isAdmin()) {
+        e.preventDefault();
+        ctx.go('#/admin');
+        return;
+      }
+      e.preventDefault();
+      form.email.value = ADMIN_EMAIL;
+      form.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      form.password.focus();
     });
   },
 };

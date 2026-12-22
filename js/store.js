@@ -4,7 +4,7 @@
 //   • FirebaseBackend — Firebase Auth + Firestore + Storage
 // Views only talk to `Store`, never to a backend directly.
 // ---------------------------------------------------------------------------
-import { FIREBASE_CONFIG, FIREBASE_SDK_VERSION, OWNER_UIDS } from './config.js';
+import { FIREBASE_CONFIG, FIREBASE_SDK_VERSION, OWNER_UIDS, ADMIN_EMAIL } from './config.js';
 import { SAMPLE_MENU, DEFAULT_SETTINGS, DEMO_USERS } from './sample-data.js';
 import { uid, todayStr, addDays, orderId, loadScript, dataUrlToBlob } from './utils.js';
 
@@ -184,6 +184,10 @@ class LocalBackend {
     this.state.user = this.resolveUser();
   }
 
+  async loginWithGoogle() {
+    throw new Error('Google Sign-In memerlukan mod Firebase. Aktifkan Google provider di Firebase Console.');
+  }
+
   async logout() {
     localStorage.removeItem(SESSION_KEY);
     this.state.user = this.resolveUser();
@@ -318,6 +322,8 @@ class FirebaseBackend {
     this.mode = 'firebase';
     this.config = config;
     this.unsubs = [];
+    this.subGen = 0;
+    this.subUid = null;
     this.slotCounts = {};
   }
 
@@ -364,8 +370,14 @@ class FirebaseBackend {
         if (this.dead) return; // init failed and the app fell back to demo mode
         try {
           if (!u) {
+            this.unsubscribe();
+            this.state.orders = [];
             await this.auth.signInAnonymously();
             return;
+          }
+          if (this.subUid && this.subUid !== u.uid) {
+            this.unsubscribe();
+            this.state.orders = [];
           }
           await this.loadUser(u);
           this.subscribe();
@@ -382,10 +394,13 @@ class FirebaseBackend {
     const ref = this.db.collection('users').doc(u.uid);
     const snap = await ref.get();
     let data = snap.exists ? snap.data() : null;
-    const owner = !u.isAnonymous && OWNER_UIDS.includes(u.uid);
+    const owner = !u.isAnonymous && (
+      OWNER_UIDS.includes(u.uid) ||
+      (u.emailVerified && String(u.email || '').toLowerCase() === ADMIN_EMAIL.toLowerCase())
+    );
     this.ownerRulesMissing = false;
     if (!data) {
-      data = { name: '', phone: '', email: u.email || '', role: 'customer', favourites: [], createdAt: Date.now() };
+      data = { name: u.displayName || '', phone: '', email: u.email || '', role: 'customer', favourites: [], createdAt: Date.now() };
       if (owner) {
         // Only become admin if the published rules agree (server-verified).
         try {
@@ -413,7 +428,7 @@ class FirebaseBackend {
       ownerRulesMissing: this.ownerRulesMissing,
       id: u.uid,
       role: data.role || 'customer',
-      name: data.name || local.name || '',
+      name: data.name || u.displayName || local.name || '',
       phone: data.phone || local.phone || '',
       email: data.email || u.email || '',
       favourites: data.favourites || [],
@@ -421,39 +436,71 @@ class FirebaseBackend {
     };
   }
 
-  subscribe() {
+  unsubscribe() {
+    this.subGen++;
+    this.subUid = null;
     this.unsubs.forEach((fn) => fn());
     this.unsubs = [];
+  }
+
+  subscribeOrders(staff, uid, gen) {
+    const ordersQuery = staff
+      ? this.db.collection('orders').orderBy('createdAt', 'desc').limit(1000)
+      : this.db.collection('orders').where('customer.uid', '==', uid);
+    const unsub = ordersQuery.onSnapshot((s) => {
+      if (this.dead || gen !== this.subGen) return;
+      this.state.orders = s.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => b.createdAt - a.createdAt);
+      emit('orders');
+    }, (e) => {
+      if (this.dead || gen !== this.subGen || this.auth.currentUser?.uid !== uid) return;
+      if (e?.code === 'permission-denied' && staff) {
+        console.warn('Staff orders access denied — falling back to own orders', e.message);
+        unsub();
+        this.state.orders = [];
+        emit('orders');
+        this.subscribeOrders(false, uid, gen);
+        return;
+      }
+      if (e?.code === 'permission-denied') {
+        console.warn('Orders read skipped (no permission for current session)', e.message);
+        return;
+      }
+      console.error('orders', e);
+    });
+    this.unsubs.push(unsub);
+  }
+
+  subscribe() {
+    this.unsubscribe();
+    const uid = this.state.user?.id;
+    if (!uid || this.auth.currentUser?.uid !== uid) return;
+    const gen = this.subGen;
+    this.subUid = uid;
     const staff = ['staff', 'admin'].includes(this.state.user.role);
 
     this.unsubs.push(
       this.db.collection('menu').onSnapshot((s) => {
+        if (this.dead || gen !== this.subGen) return;
         this.state.menu = s.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
         emit('menu');
-      }, (e) => console.error('menu', e))
+      }, (e) => { if (!this.dead && gen === this.subGen) console.error('menu', e); })
     );
     this.unsubs.push(
       this.db.collection('settings').doc('main').onSnapshot((d) => {
+        if (this.dead || gen !== this.subGen) return;
         this.state.settings = mergeSettings(d.exists ? d.data() : null);
         emit('settings');
-      }, (e) => console.error('settings', e))
+      }, (e) => { if (!this.dead && gen === this.subGen) console.error('settings', e); })
     );
-    const ordersQuery = staff
-      ? this.db.collection('orders').orderBy('createdAt', 'desc').limit(1000)
-      : this.db.collection('orders').where('customer.uid', '==', this.state.user.id);
-    this.unsubs.push(
-      ordersQuery.onSnapshot((s) => {
-        this.state.orders = s.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => b.createdAt - a.createdAt);
-        emit('orders');
-      }, (e) => console.error('orders', e))
-    );
+    this.subscribeOrders(staff, uid, gen);
     const FieldPath = this.fb.firestore.FieldPath;
     this.unsubs.push(
       this.db.collection('slotCounts').where(FieldPath.documentId(), '>=', todayStr()).onSnapshot((s) => {
+        if (this.dead || gen !== this.subGen) return;
         this.slotCounts = {};
         s.docs.forEach((d) => (this.slotCounts[d.id] = d.data()));
         emit('slots');
-      }, (e) => console.error('slots', e))
+      }, (e) => { if (!this.dead && gen === this.subGen) console.error('slots', e); })
     );
   }
 
@@ -467,7 +514,36 @@ class FirebaseBackend {
     this.subscribe();
   }
 
+  async loginWithGoogle() {
+    const provider = new this.fb.auth.GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    try {
+      const cred = await this.auth.signInWithPopup(provider);
+      await this.loadUser(cred.user);
+      this.subscribe();
+    } catch (e) {
+      if (e.code === 'auth/popup-closed-by-user' || e.code === 'auth/cancelled-popup-request') {
+        throw new Error('Log masuk Google dibatalkan.');
+      }
+      if (e.code === 'auth/popup-blocked') {
+        throw new Error('Pop-up disekat oleh pelayar. Benarkan pop-up dan cuba lagi.');
+      }
+      if (e.code === 'auth/operation-not-allowed') {
+        throw new Error('Google Sign-In belum diaktifkan. Firebase Console → Authentication → Sign-in method → Google → Enable.');
+      }
+      if (e.code === 'auth/unauthorized-domain') {
+        throw new Error('Domain ini belum dibenarkan. Firebase Console → Authentication → Settings → Authorized domains → tambah domain app.');
+      }
+      if (e.code === 'auth/account-exists-with-different-credential') {
+        throw new Error('Emel ini telah didaftarkan menggunakan kaedah log masuk lain (kata laluan).');
+      }
+      throw new Error(e.message || 'Log masuk Google gagal.');
+    }
+  }
+
   async logout() {
+    this.unsubscribe();
+    this.state.orders = [];
     await this.auth.signOut(); // onAuthStateChanged signs in anonymously again
   }
 
@@ -621,6 +697,7 @@ export const Store = {
   order(id) { return this.state.orders.find((o) => o.id === id); },
 
   async login(email, password) { await this.backend.login(email, password); emit('auth'); },
+  async loginWithGoogle() { await this.backend.loginWithGoogle(); emit('auth'); },
   async logout() { await this.backend.logout(); emit('auth'); },
 
   /**

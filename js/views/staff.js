@@ -276,7 +276,7 @@ export const staff = {
     });
     root.addEventListener('click', async (e) => {
       const t = e.target;
-      if (t.closest('[data-logout]')) { await Store.logout(); toast('Logged out'); return ctx.go('#/home'); }
+      if (t.closest('[data-logout]')) { await Store.logout(); toast('Logged out'); return ctx.go('#/login'); }
       if (t.closest('[data-scan]')) return openScanner();
       const bell = t.closest('[data-bell]');
       if (bell) return busy(bell, async () => { await enableNotifications(); toast('New-order alerts on 🔔', 'success'); ctx.refresh(); });

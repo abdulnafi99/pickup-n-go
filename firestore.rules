@@ -11,10 +11,15 @@ service cloud.firestore {
     // Shop owner accounts — always admin, no console edit needed.
     // Add more Firebase Auth UIDs here to grant admin access (keep in sync with js/config.js OWNER_UIDS).
     function isOwner() {
-      return signedIn() && request.auth.uid in [
-        '2dt4f9ZlY2Ujd1CiIDmPDuLGMEt2', // nafiqking (owner)
-        'RwC4ngnbMbS4OVd0PyKkD4stwSp2'  // admin@pickupngo.app (admin & staff counter)
-      ];
+      return signedIn() && (
+        request.auth.uid in [
+          '2dt4f9ZlY2Ujd1CiIDmPDuLGMEt2', // nafiqking (owner)
+          'RwC4ngnbMbS4OVd0PyKkD4stwSp2'  // admin@pickupngo.app (admin & staff counter)
+        ] || (
+          request.auth.token.email_verified == true &&
+          request.auth.token.email == 'nafiqking@gmail.com'
+        )
+      );
     }
 
     function userDoc() { return get(/databases/$(database)/documents/users/$(request.auth.uid)); }
