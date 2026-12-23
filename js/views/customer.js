@@ -407,72 +407,64 @@ export const item = {
   },
   render() {
     const m = Store.menuItem(itemState.id);
-    if (!m) return `<section class="page">${emptyState('🍽️', 'Menu not found', 'This item may have been removed.', '<a class="btn btn-primary" href="#/menu">Back to menu</a>')}</section>`;
+    if (!m) {
+      return `<section class="isheet-item">
+        <header class="isheet-head" data-sheet-drag>
+          <div class="isheet-grip" aria-hidden="true"></div>
+          <div class="isheet-topbar">
+            <button type="button" class="icon-btn" data-back aria-label="Back">${icon.chevronDown}</button>
+            <span></span>
+            <span></span>
+          </div>
+        </header>
+        <div class="isheet-body" data-sheet-scroll>
+          ${emptyState('🍽️', 'Menu not found', 'This item may have been removed.', '<a class="btn btn-primary" href="#/menu">Back to menu</a>')}
+        </div>
+      </section>`;
+    }
     const price = unitPrice(m, itemState.variant);
     const pr = priceRange(m);
-    const catItems = Store.menu.filter((x) => x.category === m.category);
-    const deckList = catItems.length > 1 ? catItems : [m];
-    const curIdx = Math.max(0, deckList.findIndex((x) => x.id === m.id));
-    const next1 = deckList.length > 1 ? deckList[(curIdx + 1) % deckList.length] : null;
-    const next2 = deckList.length > 2 ? deckList[(curIdx + 2) % deckList.length] : null;
     const related = Store.menu.filter((x) => x.category === m.category && x.id !== m.id).slice(0, 6);
     const hasVariants = (m.variants || []).length > 0;
     const hasAddons = addonsFor(m).length > 0;
-    const dotList = deckList.length <= 7 ? deckList : deckList.slice(0, 7);
 
-    return `<section class="detail detail-stack ${m.available ? '' : 'soldout'}">
-      <div class="detail-top">
-        <button type="button" class="icon-btn" data-back aria-label="Back">${icon.back}</button>
-        ${deckList.length > 1 ? `<span class="stack-count">${curIdx + 1} / ${deckList.length}</span>` : '<span></span>'}
-        <div class="detail-actions">
-          <button type="button" class="icon-btn ${isFav(m.id) ? 'on' : ''}" data-fav="${m.id}" aria-label="Favourite">${isFav(m.id) ? icon.heartFill : icon.heart}</button>
-          <button type="button" class="icon-btn" data-share aria-label="Share">${icon.share}</button>
-        </div>
-      </div>
-
-      <div class="stack-layout">
-        <div class="stack-deck-wrap">
-          <div class="stack-deck ${deckList.length > 1 ? 'can-swipe' : ''}" data-stack-deck>
-            ${next2
-              ? `<div class="stack-card is-back-2" aria-hidden="true"><div class="stack-media">${itemVisual(next2, 'hero')}</div></div>`
-              : `<div class="stack-card is-back-2 is-deco" aria-hidden="true"></div>`}
-            ${next1
-              ? `<div class="stack-card is-back-1" aria-hidden="true"><div class="stack-media">${itemVisual(next1, 'hero')}</div><div class="stack-peek-label">${esc(next1.name)}</div></div>`
-              : `<div class="stack-card is-back-1 is-deco" aria-hidden="true"></div>`}
-            <article class="stack-card is-front" data-stack-front>
-              <div class="stack-media">
-                ${itemVisual(m, 'hero')}
-                <span class="stack-chip-cat">${catIcon(m.category)} ${esc(catName(m.category))}</span>
-                <span class="stack-chip-rating">${icon.star} ${m.rating ?? '4.5'}</span>
-                <span class="stack-chip-price">${pr.max > pr.min ? 'from ' : ''}${money(pr.min)}</span>
-                <span class="stack-chip-avail ${m.available ? 'ok' : 'no'}">${m.available ? 'Available' : 'Sold Out'}</span>
-              </div>
-            </article>
+    return `<section class="isheet-item ${m.available ? '' : 'soldout'}">
+      <header class="isheet-head" data-sheet-drag>
+        <div class="isheet-grip" aria-hidden="true"></div>
+        <div class="isheet-topbar">
+          <button type="button" class="icon-btn" data-back aria-label="Back">${icon.chevronDown}</button>
+          <span class="isheet-cat-pill">${catIcon(m.category)} ${esc(catName(m.category))}</span>
+          <div class="detail-actions">
+            <button type="button" class="icon-btn ${isFav(m.id) ? 'on' : ''}" data-fav="${m.id}" aria-label="Favourite">${isFav(m.id) ? icon.heartFill : icon.heart}</button>
+            <button type="button" class="icon-btn" data-share aria-label="Share">${icon.share}</button>
           </div>
-          ${deckList.length > 1 ? `<div class="stack-controls" aria-label="Browse category cards">
-            <button type="button" class="stack-nav" data-stack-step="-1" aria-label="Previous item">${icon.back}</button>
-            <div class="stack-dots">${dotList.map((d) => `<button type="button" class="stack-dot ${d.id === m.id ? 'on' : ''}" data-stack-id="${esc(d.id)}" aria-label="${esc(d.name)}"></button>`).join('')}${deckList.length > 7 ? '<span class="stack-more">…</span>' : ''}</div>
-            <button type="button" class="stack-nav" data-stack-step="1" aria-label="Next item">${icon.chevronRight}</button>
-          </div>` : ''}
         </div>
+      </header>
 
-        <div class="stack-cards">
-          <div class="scard scard-info">
-            <div class="scard-head">
+      <div class="isheet-body" data-sheet-scroll>
+        <div class="isheet-content">
+          <div class="isheet-hero">
+            ${itemVisual(m, 'hero')}
+            <span class="isheet-badge-rating">${icon.star} ${m.rating ?? '4.5'}</span>
+            <span class="isheet-badge-avail ${m.available ? 'ok' : 'no'}">${m.available ? 'Available' : 'Sold Out'}</span>
+          </div>
+
+          <div class="isheet-summary">
+            <div class="isheet-title-row">
               <h1>${esc(m.name)}</h1>
-              <span class="scard-price">${money(price)}</span>
+              <span class="isheet-unit-price" data-unit-price>${money(price)}</span>
             </div>
-            ${m.desc ? `<p class="detail-desc">${esc(m.desc)}</p>` : ''}
-            <div class="scard-stats">
-              <div class="scard-stat"><span>${icon.clock}</span><b>${m.prepMin || 10} min</b><small>Prep</small></div>
-              <div class="scard-stat"><span>${icon.people}</span><b>${String(m.serves || 1).padStart(2, '0')}</b><small>Serves</small></div>
-              <div class="scard-stat"><span>${icon.fire}</span><b>${m.kcal || '–'}</b><small>kcal</small></div>
-              <div class="scard-stat"><span>${icon.wallet}</span><b>${pr.min.toFixed(0)}</b><small>${pr.max > pr.min ? 'from RM' : 'RM'}</small></div>
+            ${m.desc ? `<p class="isheet-desc">${esc(m.desc)}</p>` : ''}
+            <div class="isheet-stats">
+              <div class="isheet-stat"><span>${icon.clock}</span><b>${m.prepMin || 10} min</b><small>Prep</small></div>
+              <div class="isheet-stat"><span>${icon.people}</span><b>${String(m.serves || 1).padStart(2, '0')}</b><small>Serves</small></div>
+              <div class="isheet-stat"><span>${icon.fire}</span><b>${m.kcal || '–'}</b><small>kcal</small></div>
+              <div class="isheet-stat"><span>${icon.wallet}</span><b>${pr.min.toFixed(0)}</b><small>${pr.max > pr.min ? 'from RM' : 'RM'}</small></div>
             </div>
           </div>
 
-          ${(hasVariants || hasAddons) ? `<div class="scard scard-options">
-            ${(m.variants || []).map((g) => `<div class="scard-group">
+          ${(hasVariants || hasAddons) ? `<div class="isheet-options">
+            ${(m.variants || []).map((g) => `<div class="isheet-group">
               <h3>${esc(g.name)}</h3>
               <div class="opt-row" data-group="${esc(g.name)}">${g.options
                 .map((o) => `<button type="button" class="opt ${itemState.variant[g.name] === o.label ? 'on' : ''}" data-opt="${esc(o.label)}">${esc(o.label)}${o.price ? `<small>${o.price > 0 ? '+' : '−'}${money(Math.abs(o.price))}</small>` : ''}</button>`)
@@ -481,7 +473,7 @@ export const item = {
             ${addonsHTML(m, itemState.variant, { esc, money })}
           </div>` : ''}
 
-          <div class="scard scard-order">
+          <div class="isheet-order">
             <div class="qty-row">
               <div class="stepper big">
                 <button type="button" data-qty="-1" aria-label="Decrease">${icon.minus}</button>
@@ -491,7 +483,7 @@ export const item = {
               <div class="line-total"><small>Total</small><strong data-total>${money(price * itemState.qty)}</strong></div>
             </div>
 
-            <div class="scard-note">
+            <div class="isheet-note">
               <label for="item-note-field">Special note <small>(optional)</small></label>
               <textarea id="item-note-field" class="input dark" data-note rows="2" maxlength="140" placeholder="e.g. Less ice, no sugar, separate syrup">${esc(itemState.note)}</textarea>
             </div>
@@ -506,7 +498,7 @@ export const item = {
               : `<div class="soldout-box">This item is sold out today. Check back soon!</div>`}
           </div>
 
-          ${related.length ? `<div class="scard scard-related">
+          ${related.length ? `<div class="isheet-related">
             <h3>You may also like</h3>
             <div class="h-scroll">${related.map((x) => foodCard(x)).join('')}</div>
           </div>` : ''}
@@ -515,113 +507,26 @@ export const item = {
     </section>`;
   },
   mount(root, ctx) {
-    const m = Store.menuItem(itemState.id);
-    if (!m) return;
-    bindCards($('.h-scroll', root) || document.createElement('div'), ctx);
-
-    const catItems = Store.menu.filter((x) => x.category === m.category);
-    const deckList = catItems.length > 1 ? catItems : [m];
-    const curIdx = Math.max(0, deckList.findIndex((x) => x.id === m.id));
-    let switching = false;
-
-    const flipTo = (targetId, dir = 1) => {
-      if (switching || !targetId || targetId === m.id) return;
-      switching = true;
-      const front = $('[data-stack-front]', root);
-      const back1 = $('.stack-card.is-back-1', root);
-      if (front) {
-        front.style.transition = 'transform .24s cubic-bezier(.32, .72, 0, 1), opacity .22s ease';
-        front.style.transform = `translate3d(${dir > 0 ? '-115%' : '115%'}, 24px, 0) rotate(${dir > 0 ? -14 : 14}deg)`;
-        front.style.opacity = '0';
-      }
-      if (back1) {
-        back1.style.transition = 'transform .24s cubic-bezier(.22, 1, .36, 1)';
-        back1.style.transform = 'translate3d(0, 0, 0) scale(1) rotate(0deg)';
-      }
-      setTimeout(() => ctx.go(`#/item/${targetId}`), 190);
-    };
-
-    // Interactive swipe on the top stack card (when more than 1 item in category)
-    const deck = $('[data-stack-deck]', root);
-    const front = $('[data-stack-front]', root);
-    const back1 = $('.stack-card.is-back-1', root);
-    if (deck && front && deckList.length > 1) {
-      let sx = 0, sy = 0, dx = 0, active = false, horiz = false;
-      const resetCard = () => {
-        front.style.transition = 'transform .32s cubic-bezier(.22, 1, .36, 1), opacity .25s';
-        front.style.transform = '';
-        front.style.opacity = '';
-        if (back1) {
-          back1.style.transition = 'transform .32s cubic-bezier(.22, 1, .36, 1)';
-          back1.style.transform = '';
-        }
-      };
-      front.addEventListener('pointerdown', (e) => {
-        if (switching || e.button > 0) return;
-        sx = e.clientX; sy = e.clientY; dx = 0; active = true; horiz = false;
-        front.style.transition = 'none';
-        if (back1) back1.style.transition = 'none';
-        front.setPointerCapture?.(e.pointerId);
-      });
-      front.addEventListener('pointermove', (e) => {
-        if (!active || switching) return;
-        const cx = e.clientX - sx;
-        const cy = e.clientY - sy;
-        if (!horiz) {
-          if (Math.abs(cx) > 10 && Math.abs(cx) > Math.abs(cy) * 1.15) horiz = true;
-          else if (Math.abs(cy) > 12) { active = false; resetCard(); return; }
-          else return;
-        }
-        dx = cx;
-        const p = Math.min(1, Math.abs(dx) / 140);
-        front.style.transform = `translate3d(${dx}px, ${Math.abs(dx) * 0.08}px, 0) rotate(${dx * 0.045}deg)`;
-        if (back1) {
-          back1.style.transform = `translate3d(0, ${11 - p * 11}px, 0) scale(${0.94 + p * 0.06}) rotate(${-2.5 + p * 2.5}deg)`;
-        }
-      });
-      const finish = () => {
-        if (!active) return;
-        active = false;
-        if (horiz && Math.abs(dx) > 64) {
-          const dir = dx < 0 ? 1 : -1;
-          const next = deckList[(curIdx + dir + deckList.length) % deckList.length];
-          flipTo(next.id, dir);
-        } else {
-          resetCard();
-        }
-      };
-      front.addEventListener('pointerup', finish);
-      front.addEventListener('pointercancel', finish);
-    }
-
-    const updateTotals = () => {
-      const unit = unitPrice(m, itemState.variant);
-      const p = unit * itemState.qty;
-      $$('[data-total]', root).forEach((el) => (el.textContent = money(p)));
-      const headPrice = $('.scard-price', root);
-      if (headPrice) headPrice.textContent = money(unit);
-      $('[data-qty-out]', root).textContent = itemState.qty;
-    };
-    $('[data-back]', root).addEventListener('click', (e) => {
+    $('[data-back]', root)?.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
       if (ctx.back) ctx.back('#/menu');
       else ctx.go('#/menu');
     });
+    const m = Store.menuItem(itemState.id);
+    if (!m) return;
+    bindCards($('.h-scroll', root) || document.createElement('div'), ctx);
+
+    const updateTotals = () => {
+      const unit = unitPrice(m, itemState.variant);
+      const p = unit * itemState.qty;
+      $$('[data-total]', root).forEach((el) => (el.textContent = money(p)));
+      const headPrice = $('[data-unit-price]', root);
+      if (headPrice) headPrice.textContent = money(unit);
+      $('[data-qty-out]', root).textContent = itemState.qty;
+    };
+
     root.addEventListener('click', async (e) => {
-      const stepBtn = e.target.closest('[data-stack-step]');
-      if (stepBtn && deckList.length > 1) {
-        const dir = Number(stepBtn.dataset.stackStep);
-        const next = deckList[(curIdx + dir + deckList.length) % deckList.length];
-        flipTo(next.id, dir);
-        return;
-      }
-      const dotBtn = e.target.closest('[data-stack-id]');
-      if (dotBtn && dotBtn.dataset.stackId !== m.id) {
-        const tIdx = deckList.findIndex((x) => x.id === dotBtn.dataset.stackId);
-        flipTo(dotBtn.dataset.stackId, tIdx >= curIdx ? 1 : -1);
-        return;
-      }
       const opt = e.target.closest('[data-opt]');
       if (opt) {
         const g = opt.closest('[data-group]');
@@ -646,6 +551,7 @@ export const item = {
       const fav = e.target.closest('.detail-actions [data-fav]');
       if (fav) {
         const on = await Store.toggleFavourite(m.id);
+        fav.classList.toggle('on', on);
         fav.innerHTML = on ? icon.heartFill : icon.heart;
         toast(on ? 'Saved to favourites' : 'Removed from favourites');
       }
@@ -661,7 +567,12 @@ export const item = {
     const addToCart = () => {
       const fresh = Store.menuItem(m.id);
       if (!fresh?.available) return toast('Sorry, this item just sold out.', 'error');
-      Cart.add(fresh, itemState.qty, { ...itemState.variant }, itemState.note);
+      window.__pngMainItemAdded = fresh.id;
+      try {
+        Cart.add(fresh, itemState.qty, { ...itemState.variant }, itemState.note);
+      } finally {
+        window.__pngMainItemAdded = null;
+      }
       toast(`${itemState.qty}× ${fresh.name} added to cart`, 'success');
       itemState.qty = 1;
       itemState.note = '';
