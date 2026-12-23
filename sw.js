@@ -4,7 +4,7 @@
  * - Stale-while-revalidate for static assets, fonts and CDN libraries
  * - Never caches Firebase / Firestore API traffic
  */
-const VERSION = 'png-v1.16.12';
+const VERSION = 'png-v1.17.0';
 const SHELL = `${VERSION}-shell`;
 const RUNTIME = `${VERSION}-runtime`;
 
@@ -34,6 +34,7 @@ const APP_SHELL = [
   './js/views/customer.js',
   './js/views/admin.js',
   './js/views/staff.js',
+  './js/views/order-tv.js',
   './js/views/shared.js',
   './js/views/drawer.js',
   './js/views/customer-drawer.js',
