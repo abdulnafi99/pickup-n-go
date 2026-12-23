@@ -2674,6 +2674,7 @@ body.isheet-dragging .isheet-card {
    Kitchen Order TV (KDS — Kitchen Display System) • #/tv
    High-contrast dark display built for kitchen monitors, Smart TVs & tablets
    ========================================================================== */
+html:has(body[data-chrome="tv"]),
 body[data-chrome="tv"] {
   background: #090f0c;
   color: #f3f7f4;
@@ -2681,11 +2682,31 @@ body[data-chrome="tv"] {
 body[data-chrome="tv"]::before {
   background: #090f0c !important;
 }
+body[data-chrome="tv"]::after {
+  content: '';
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: var(--safe-b);
+  background: #090f0c;
+  z-index: 95;
+  pointer-events: none;
+}
 body[data-chrome="tv"] .theme-fab {
   display: none !important;
 }
+body[data-chrome="tv"] #toasts {
+  top: auto;
+  bottom: max(18px, calc(var(--safe-b) + 14px));
+  flex-direction: column-reverse;
+}
+body[data-chrome="tv"] .toast { transform: translateY(20px); }
+body[data-chrome="tv"] .toast.show { transform: none; }
+
 body[data-chrome="tv"] #app {
   max-width: none;
+  min-height: 100vh;
   min-height: 100dvh;
   padding: 0;
   background: #090f0c;
@@ -2705,6 +2726,13 @@ body[data-chrome="tv"] #app {
   --tv-late: #ef4444;
   --tv-font-scale: 1;
 
+  /* Safe-area aware outer gutters (notches, rounded tablet corners, gesture bars) */
+  --tv-pad-t: max(10px, calc(var(--safe-t) + 8px));
+  --tv-pad-r: max(16px, calc(var(--safe-r) + 12px));
+  --tv-pad-b: max(14px, calc(var(--safe-b) + 10px));
+  --tv-pad-l: max(16px, calc(var(--safe-l) + 12px));
+
+  min-height: 100vh;
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
@@ -2717,20 +2745,53 @@ body[data-chrome="tv"] #app {
   user-select: none;
 }
 
+/* Optional TV Bezel / HDMI Overscan Safe-Area Inset Mode */
+.tv-shell.tv-overscan {
+  --tv-pad-t: max(20px, calc(var(--safe-t) + clamp(16px, 2.2vh, 30px)));
+  --tv-pad-r: max(24px, calc(var(--safe-r) + clamp(20px, 2.5vw, 42px)));
+  --tv-pad-b: max(20px, calc(var(--safe-b) + clamp(16px, 2.2vh, 30px)));
+  --tv-pad-l: max(24px, calc(var(--safe-l) + clamp(20px, 2.5vw, 42px)));
+}
+
 .tv-shell.tv-scale-lg { --tv-font-scale: 1.14; }
 .tv-shell.tv-scale-xl { --tv-font-scale: 1.28; }
+
+/* Lock viewport height on landscape tablets, monitors & Smart TVs so columns fit 100% cleanly */
+@media (min-width: 900px) and (min-height: 480px) {
+  body[data-chrome="tv"] {
+    height: 100vh;
+    height: 100dvh;
+    overflow: hidden;
+  }
+  body[data-chrome="tv"] #app,
+  body[data-chrome="tv"] #view,
+  body[data-chrome="tv"] #view > .view-root {
+    height: 100%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .tv-shell {
+    flex: 1;
+    height: 100%;
+    max-height: 100%;
+    min-height: 0;
+    overflow: hidden;
+  }
+}
 
 /* ---------- Top KDS Control Bar ---------- */
 .tv-topbar {
   position: sticky;
   top: 0;
   z-index: 30;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
-  padding: calc(var(--safe-t) + 10px) 18px 10px;
-  background: rgba(11, 18, 15, .92);
+  gap: 10px;
+  padding: var(--tv-pad-t) var(--tv-pad-r) 10px var(--tv-pad-l);
+  background: rgba(11, 18, 15, .94);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   border-bottom: 1px solid var(--tv-border);
@@ -2739,43 +2800,71 @@ body[data-chrome="tv"] #app {
 .tv-brand {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 11px;
   min-width: 0;
+  flex-shrink: 0;
 }
 
 .tv-logo {
   width: 42px;
   height: 42px;
+  min-width: 42px;
+  min-height: 42px;
+  max-width: 42px;
+  max-height: 42px;
   border-radius: 12px;
+  overflow: hidden;
+  padding: 0;
   background: linear-gradient(145deg, #244B38, #183527);
-  border: 1px solid rgba(255, 255, 255, .14);
-  display: grid;
-  place-items: center;
+  border: 1.5px solid rgba(255, 255, 255, .18);
+  display: block;
   flex-shrink: 0;
   color: #fff;
   text-decoration: none;
-  box-shadow: 0 6px 16px rgba(0, 0, 0, .35);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .4), inset 0 1px 0 rgba(255, 255, 255, .12);
+  transition: transform .15s ease, border-color .15s ease;
 }
-.tv-logo svg { width: 26px; height: 26px; }
+.tv-logo:hover {
+  transform: translateY(-1px);
+  border-color: rgba(255, 255, 255, .34);
+}
+.tv-logo img,
+.tv-logo svg {
+  width: 100% !important;
+  height: 100% !important;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: cover;
+  display: block;
+  border-radius: inherit;
+}
 
-.tv-brand-text { min-width: 0; }
+.tv-brand-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+}
 .tv-title-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
 }
 .tv-brand-text h1 {
   margin: 0;
-  font-size: 1.05rem;
+  font-size: 1rem;
   font-weight: 800;
   letter-spacing: .04em;
+  line-height: 1.15;
   color: #fff;
   white-space: nowrap;
 }
 .tv-brand-text small {
   display: block;
   color: var(--tv-muted);
-  font-size: .76rem;
+  font-size: .73rem;
+  line-height: 1.2;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2784,16 +2873,18 @@ body[data-chrome="tv"] #app {
 .tv-live-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 2px 9px;
+  gap: 5px;
+  padding: 2px 8px;
   border-radius: 999px;
-  font-size: .68rem;
+  font-size: .65rem;
   font-weight: 800;
   letter-spacing: .06em;
+  line-height: 1.2;
+  flex-shrink: 0;
 }
 .tv-live-pill i {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
 }
 .tv-live-pill.is-live {
@@ -2821,27 +2912,30 @@ body[data-chrome="tv"] #app {
 .tv-controls {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
+  justify-content: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  min-width: 0;
 }
 
 .tv-seg {
   display: inline-flex;
   background: #0d1511;
   border: 1px solid var(--tv-border);
-  border-radius: 11px;
+  border-radius: 10px;
   padding: 3px;
   gap: 2px;
+  flex-shrink: 0;
 }
 .tv-seg button {
   border: 0;
   background: transparent;
   color: var(--tv-muted);
   font: inherit;
-  font-size: .78rem;
+  font-size: .76rem;
   font-weight: 700;
-  padding: 6px 11px;
-  border-radius: 8px;
+  padding: 5px 10px;
+  border-radius: 7px;
   cursor: pointer;
   transition: background .16s ease, color .16s ease;
   white-space: nowrap;
@@ -2858,7 +2952,7 @@ body[data-chrome="tv"] #app {
   color: #fde68a;
   padding: 1px 6px;
   border-radius: 999px;
-  font-size: .7rem;
+  font-size: .68rem;
   margin-left: 3px;
 }
 
@@ -2867,22 +2961,23 @@ body[data-chrome="tv"] #app {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  height: 36px;
-  padding: 0 12px;
+  gap: 5px;
+  height: 34px;
+  padding: 0 10px;
   border-radius: 10px;
   border: 1px solid var(--tv-border);
   background: #131e19;
   color: #dbe7e0;
   font: inherit;
-  font-size: .78rem;
+  font-size: .76rem;
   font-weight: 700;
   text-decoration: none;
   cursor: pointer;
+  flex-shrink: 0;
   transition: background .16s ease, border-color .16s ease, transform .1s ease;
   white-space: nowrap;
 }
-.tv-ctrl-btn svg { width: 17px; height: 17px; flex-shrink: 0; }
+.tv-ctrl-btn svg { width: 16px; height: 16px; flex-shrink: 0; }
 .tv-ctrl-btn:hover { background: #1c2c25; border-color: rgba(255, 255, 255, .22); color: #fff; }
 .tv-ctrl-btn:active { transform: scale(.97); }
 .tv-ctrl-btn.on {
@@ -2899,8 +2994,8 @@ body[data-chrome="tv"] #app {
   color: #fca5a5;
 }
 .tv-audio-dot {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   background: #f59e0b;
   box-shadow: 0 0 8px #f59e0b;
@@ -2908,18 +3003,19 @@ body[data-chrome="tv"] #app {
 
 .tv-clock {
   font-variant-numeric: tabular-nums;
-  font-size: 1.38rem;
+  font-size: 1.24rem;
   font-weight: 800;
   letter-spacing: .02em;
   color: #fff;
   background: #0d1511;
   border: 1px solid var(--tv-border);
-  padding: 6px 14px;
-  border-radius: 12px;
+  padding: 5px 12px;
+  border-radius: 11px;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 .tv-clock small {
-  font-size: .78rem;
+  font-size: .74rem;
   font-weight: 700;
   color: var(--tv-muted);
   margin-left: 2px;
@@ -2927,18 +3023,19 @@ body[data-chrome="tv"] #app {
 
 /* ---------- New Incoming Order Flash Banner ---------- */
 .tv-flash-banner {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin: 10px 18px 0;
-  padding: 11px 18px;
-  border-radius: 14px;
+  margin: 10px var(--tv-pad-r) 0 var(--tv-pad-l);
+  padding: 10px 16px;
+  border-radius: 13px;
   background: linear-gradient(90deg, #d97706, #f59e0b, #d97706);
   background-size: 200% 100%;
   color: #0b120e;
   font-weight: 900;
-  font-size: 1.02rem;
+  font-size: .98rem;
   letter-spacing: .02em;
   box-shadow: 0 10px 28px rgba(245, 158, 11, .35);
   animation: tvBannerPulse 1.1s ease-in-out infinite alternate;
@@ -2947,14 +3044,14 @@ body[data-chrome="tv"] #app {
   border: 0;
   background: rgba(0, 0, 0, .18);
   color: #0b120e;
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
   border-radius: 8px;
   display: grid;
   place-items: center;
   cursor: pointer;
 }
-.tv-flash-banner button svg { width: 16px; height: 16px; }
+.tv-flash-banner button svg { width: 15px; height: 15px; }
 
 @keyframes tvBannerPulse {
   from { transform: translateY(0); filter: brightness(1); }
@@ -2963,17 +3060,19 @@ body[data-chrome="tv"] #app {
 
 /* ---------- Live Batch Item Summary Strip ---------- */
 .tv-batch-bar {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 9px 18px;
+  gap: 10px;
+  padding: 8px var(--tv-pad-r) 8px var(--tv-pad-l);
   background: rgba(20, 32, 26, .88);
   border-bottom: 1px solid var(--tv-border);
   overflow-x: auto;
-  scrollbar-width: thin;
+  scrollbar-width: none;
 }
+.tv-batch-bar::-webkit-scrollbar { display: none; }
 .tv-batch-label {
-  font-size: .74rem;
+  font-size: .72rem;
   font-weight: 900;
   letter-spacing: .06em;
   color: #fbbf24;
@@ -2990,12 +3089,12 @@ body[data-chrome="tv"] #app {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 12px;
+  padding: 4px 11px;
   border-radius: 999px;
   background: #1a2a22;
   border: 1px solid rgba(255, 255, 255, .13);
   color: #f3f7f4;
-  font-size: .86em;
+  font-size: .84em;
   font-weight: 700;
   white-space: nowrap;
 }
@@ -3012,17 +3111,23 @@ body[data-chrome="tv"] #app {
 /* ---------- Main Board: Columns & Grid ---------- */
 .tv-board {
   flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: 14px 18px calc(var(--safe-b) + 16px);
-  min-height: 0;
+  padding: 12px var(--tv-pad-r) var(--tv-pad-b) var(--tv-pad-l);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.tv-board:has(.tv-columns) {
+  overflow: hidden;
 }
 
 .tv-columns {
   flex: 1;
+  min-height: 0;
+  height: 100%;
   display: grid;
-  gap: 16px;
-  min-height: calc(100dvh - 140px);
+  gap: 14px;
   align-items: stretch;
 }
 .tv-columns.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -3031,18 +3136,20 @@ body[data-chrome="tv"] #app {
 .tv-col {
   display: flex;
   flex-direction: column;
+  min-height: 0;
+  height: 100%;
   background: var(--tv-surface);
   border: 1px solid var(--tv-border);
-  border-radius: 18px;
+  border-radius: 16px;
   overflow: hidden;
-  min-height: 0;
 }
 
 .tv-col-head {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 16px;
+  padding: 11px 15px;
   background: rgba(255, 255, 255, .03);
   border-bottom: 1px solid var(--tv-border);
 }
@@ -3053,31 +3160,32 @@ body[data-chrome="tv"] #app {
 }
 .tv-col-title h2 {
   margin: 0;
-  font-size: .88em;
+  font-size: .86em;
   font-weight: 900;
   letter-spacing: .07em;
   color: #e6f0eb;
 }
 
 .tv-dot {
-  width: 11px;
-  height: 11px;
+  width: 10px;
+  height: 10px;
   border-radius: 50%;
+  flex-shrink: 0;
 }
 .dot-new { background: var(--tv-new); box-shadow: 0 0 10px rgba(245, 158, 11, .7); }
 .dot-prep { background: var(--tv-prep); box-shadow: 0 0 10px rgba(56, 189, 248, .7); }
 .dot-ready { background: var(--tv-ready); box-shadow: 0 0 10px rgba(34, 197, 94, .7); }
 
 .tv-col-count {
-  min-width: 32px;
-  height: 28px;
-  padding: 0 10px;
+  min-width: 30px;
+  height: 26px;
+  padding: 0 9px;
   border-radius: 999px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   font-weight: 900;
-  font-size: .92em;
+  font-size: .9em;
   background: rgba(255, 255, 255, .08);
   color: #fff;
 }
@@ -3087,17 +3195,18 @@ body[data-chrome="tv"] #app {
 
 .tv-col-body {
   flex: 1;
+  min-height: 0;
   padding: 12px;
   display: flex;
   flex-direction: column;
   gap: 12px;
   overflow-y: auto;
-  max-height: calc(100dvh - 195px);
+  overscroll-behavior: contain;
 }
 
 .tv-col-empty {
   margin: auto 0;
-  padding: 38px 18px;
+  padding: 32px 16px;
   text-align: center;
   color: var(--tv-muted);
   display: flex;
@@ -3105,15 +3214,15 @@ body[data-chrome="tv"] #app {
   align-items: center;
   gap: 6px;
 }
-.tv-col-empty span { font-size: 2.2rem; opacity: .75; }
-.tv-col-empty strong { color: #c7d8cf; font-size: .96em; }
+.tv-col-empty span { font-size: 2.1rem; opacity: .78; }
+.tv-col-empty strong { color: #c7d8cf; font-size: .95em; }
 .tv-col-empty small { font-size: .8em; opacity: .8; }
 
 /* Grid mode */
 .tv-grid-board {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 14px;
   align-items: start;
 }
 
@@ -3121,23 +3230,24 @@ body[data-chrome="tv"] #app {
   margin: auto;
   max-width: 480px;
   text-align: center;
-  padding: 56px 24px;
+  padding: 52px 24px;
   color: var(--tv-muted);
 }
-.tv-clear-ico { font-size: 3.4rem; margin-bottom: 10px; }
-.tv-all-clear h2 { margin: 0 0 8px; color: #fff; font-size: 1.35rem; }
-.tv-all-clear p { margin: 0; line-height: 1.55; font-size: .95rem; }
+.tv-clear-ico { font-size: 3.2rem; margin-bottom: 10px; }
+.tv-all-clear h2 { margin: 0 0 8px; color: #fff; font-size: 1.3rem; }
+.tv-all-clear p { margin: 0; line-height: 1.55; font-size: .93rem; }
 
 /* ---------- Kitchen Ticket Card ---------- */
 .tv-card {
   background: var(--tv-card);
   border: 1.5px solid rgba(255, 255, 255, .11);
   border-top: 5px solid var(--tv-new);
-  border-radius: 16px;
-  padding: 14px;
+  border-radius: 15px;
+  padding: 13px;
   display: flex;
   flex-direction: column;
-  gap: 11px;
+  gap: 10px;
+  flex-shrink: 0;
   box-shadow: 0 10px 26px rgba(0, 0, 0, .32);
   transition: transform .16s ease, border-color .2s ease, box-shadow .2s ease;
 }
@@ -3179,7 +3289,7 @@ body[data-chrome="tv"] #app {
 }
 .tv-code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 1.55em;
+  font-size: 1.5em;
   font-weight: 900;
   letter-spacing: .02em;
   color: #fff;
@@ -3197,7 +3307,7 @@ body[data-chrome="tv"] #app {
 .tv-cust { min-width: 0; }
 .tv-cust strong {
   display: block;
-  font-size: 1.05em;
+  font-size: 1.04em;
   font-weight: 800;
   color: #fff;
   white-space: nowrap;
@@ -3224,7 +3334,7 @@ body[data-chrome="tv"] #app {
 }
 .tv-timer b {
   display: block;
-  font-size: 1.05em;
+  font-size: 1.04em;
   font-weight: 900;
 }
 .tv-timer small {
@@ -3353,7 +3463,7 @@ body[data-chrome="tv"] #app {
 }
 .tv-item-name {
   display: block;
-  font-size: 1.06em;
+  font-size: 1.05em;
   font-weight: 800;
   line-height: 1.25;
   color: #fff;
@@ -3501,30 +3611,63 @@ body[data-chrome="tv"] #app {
 .tv-recall-row strong { display: block; font-size: .95rem; }
 .tv-recall-row small { display: block; color: var(--muted); font-size: .8rem; }
 
-/* ---------- Responsive Adaptations (Tablet Portrait & Mobile) ---------- */
-@media (max-width: 1180px) {
-  .hide-tv-md { display: none !important; }
-  .tv-topbar { flex-wrap: wrap; }
+/* ---------- Responsive Adaptations (Landscape Tablet, Portrait & Mobile) ---------- */
+@media (max-width: 1280px) {
+  .hide-tv-lg { display: none !important; }
 }
 
-@media (max-width: 960px) {
-  .tv-columns.cols-3 {
-    grid-template-columns: 1fr;
-    min-height: 0;
+@media (max-width: 1120px) {
+  .hide-tv-md { display: none !important; }
+}
+
+/* Below 980px: keep Brand (left) + Clock (right) balanced on Row 1, Controls scrollable on Row 2 */
+@media (max-width: 980px) {
+  .tv-topbar {
+    flex-wrap: wrap;
+    row-gap: 8px;
   }
+  .tv-brand { order: 1; }
+  .tv-clock { order: 2; margin-left: auto; }
+  .tv-controls {
+    order: 3;
+    flex: 1 1 100%;
+    justify-content: flex-start;
+    overflow-x: auto;
+    padding-bottom: 2px;
+    scrollbar-width: none;
+  }
+  .tv-controls::-webkit-scrollbar { display: none; }
+}
+
+@media (max-width: 899px) {
+  .tv-board:has(.tv-columns) {
+    overflow: visible;
+  }
+  .tv-columns.cols-3,
   .tv-columns.cols-2 {
     grid-template-columns: 1fr;
-    min-height: 0;
+    height: auto;
+  }
+  .tv-col {
+    height: auto;
   }
   .tv-col-body {
     max-height: none;
+    overflow: visible;
   }
 }
 
 @media (max-width: 640px) {
   .hide-tv-sm { display: none !important; }
-  .tv-topbar { padding: calc(var(--safe-t) + 8px) 12px 8px; gap: 8px; }
-  .tv-board { padding: 10px 12px calc(var(--safe-b) + 14px); }
-  .tv-clock { font-size: 1.05rem; padding: 5px 10px; }
+  .tv-logo {
+    width: 38px;
+    height: 38px;
+    min-width: 38px;
+    min-height: 38px;
+    max-width: 38px;
+    max-height: 38px;
+    border-radius: 10px;
+  }
+  .tv-clock { font-size: 1.05rem; padding: 4px 10px; }
   .tv-recall-row { flex-direction: column; align-items: flex-start; }
 }
