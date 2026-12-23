@@ -733,10 +733,11 @@ export const admin = {
         ${groups.map((g) => `<p class="side-label">${g}</p>
         <nav class="admin-nav" aria-label="${g}">${TABS.filter((t) => t[3] === g).map(([k, l, ic]) => `<a href="#/admin/${k}" class="${k === tab[0] ? 'on' : ''}" ${k === tab[0] ? 'aria-current="page"' : ''}>${ic}<span>${l}</span>${navBadge(k)}</a>`).join('')}</nav>`).join('')}
         <a class="side-cta" href="#/staff">${icon.scan}<span><strong>Kaunter Staff</strong><small>Scan QR &amp; serah pesanan</small></span>${icon.chevronRight}</a>
+        <a class="side-cta" href="#/tv">${icon.tv}<span><strong>Order TV Dapur</strong><small>Skrin pesanan masuk real-time</small></span>${icon.chevronRight}</a>
         <div class="admin-foot">
           <a href="#/home">${icon.store}<span>Customer App</span></a>
           <button data-logout class="side-logout">${icon.logout}<span>Log out</span></button>
-          <p class="side-version">v1.7 • ${Store.mode === 'firebase' ? '<b class="mode-on">Firebase</b>' : '<b class="mode-demo">Demo mode</b>'}</p>
+          <p class="side-version">v1.8 • ${Store.mode === 'firebase' ? '<b class="mode-on">Firebase</b>' : '<b class="mode-demo">Demo mode</b>'}</p>
         </div>
       </aside>
       <main class="admin-main">
@@ -744,6 +745,7 @@ export const admin = {
           ${drawerButton(adminDrawer, pending)}
           <div class="admin-title"><h1>${tab[1]}</h1><small>${fmtDate(todayStr())} <span class="hide-sm">• ${esc(Store.user.name || Store.user.email)}</span> • ${modeBadge}</small></div>
           <div class="admin-head-actions">
+            <a class="btn btn-ghost btn-sm" href="#/tv" title="Buka skrin Order TV Dapur">${icon.tv}<span class="hide-sm">Order TV</span></a>
             ${permission() === 'default' ? '<button class="btn btn-ghost btn-sm" data-bell>🔔 Enable order alerts</button>' : permission() === 'granted' ? '<span class="bell-on" title="New-order alerts are on">🔔</span>' : ''}
             ${pending ? `<a class="btn btn-accent btn-sm" href="#/admin/orders?s=Pending Confirmation">${pending} pending</a>` : ''}
           </div>
