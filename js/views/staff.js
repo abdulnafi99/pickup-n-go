@@ -203,6 +203,7 @@ export const staff = {
         </nav>
         <p class="side-label">Tindakan</p>
         <nav class="admin-nav" aria-label="Actions">
+          <a href="#/tv" data-nav>${icon.tv}<span>Order TV (Dapur)</span></a>
           <button data-nav data-scan>${icon.scan}<span>Scan Order QR</span></button>
           ${permission() === 'default' ? `<button data-nav data-bell>🔔<span>Hidupkan order alerts</span></button>` : permission() === 'granted' ? `<span class="side-note">🔔 Order alerts aktif</span>` : ''}
         </nav>
@@ -223,6 +224,7 @@ export const staff = {
         <div class="admin-head-actions">
           ${printerHeadHTML()}
           ${permission() === 'granted' ? '<span class="bell-on" title="New-order alerts are on">🔔</span>' : ''}
+          <a class="btn btn-ghost btn-sm" href="#/tv" title="Buka skrin Order TV untuk dapur">${icon.tv}<span class="hide-sm">Order TV</span></a>
           <button class="btn btn-primary btn-sm head-scan" data-scan aria-label="Scan QR">${icon.scan}<span class="hide-sm">Scan QR</span></button>
         </div>
       </header>
