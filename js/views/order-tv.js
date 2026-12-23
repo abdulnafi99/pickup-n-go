@@ -25,9 +25,10 @@ function loadPrefs() {
       scale: ['normal', 'lg', 'xl'].includes(saved.scale) ? saved.scale : 'normal',
       sound: saved.sound !== false,
       batch: saved.batch !== false,
+      overscan: Boolean(saved.overscan),
     };
   } catch {
-    return { layout: '3col', scope: 'today', scale: 'normal', sound: true, batch: true };
+    return { layout: '3col', scope: 'today', scale: 'normal', sound: true, batch: true, overscan: false };
   }
 }
 
@@ -49,7 +50,8 @@ let tickTimer = null;
 let wakeLock = null;
 let audioCtx = null;
 let audioUnlocked = false;
-let keyHandlerBound = false;
+let globalListenersBound = false;
+let activeCtx = null;
 let offStoreWatcher = null;
 
 // ---------------------------------------------------------------------------
@@ -156,7 +158,11 @@ async function toggleFullscreen() {
       await (document.exitFullscreen?.() || document.webkitExitFullscreen?.());
     } else {
       const el = document.documentElement;
-      await (el.requestFullscreen?.() || el.webkitRequestFullscreen?.());
+      if (el.requestFullscreen) {
+        await el.requestFullscreen({ navigationUI: 'hide' }).catch(() => el.requestFullscreen());
+      } else if (el.webkitRequestFullscreen) {
+        el.webkitRequestFullscreen();
+      }
     }
   } catch {
     toast('Pelayar ini tidak menyokong skrin penuh automatik.', 'error');
@@ -578,6 +584,7 @@ export const orderTV = {
   },
 
   leave() {
+    activeCtx = null;
     stopTicker();
     releaseWakeLock();
     document.removeEventListener('visibilitychange', onVisibilityChange);
@@ -680,7 +687,9 @@ export const orderTV = {
       </div>`;
     }
 
-    return `<div class="tv-shell tv-scale-${prefs.scale}">
+    const safeIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4.5" width="19" height="15" rx="2.5"/><path d="M6.5 8.5h2.5M6.5 8.5V11M17.5 8.5H15M17.5 8.5V11M6.5 15.5h2.5M6.5 15.5V13M17.5 15.5H15M17.5 15.5V13"/></svg>';
+
+    return `<div class="tv-shell tv-scale-${prefs.scale}${prefs.overscan ? ' tv-overscan' : ''}">
       <header class="tv-topbar">
         <div class="tv-brand">
           <a href="#/staff" class="tv-logo" title="Kembali ke Kaunter Staff">${logoSVG()}</a>
@@ -698,7 +707,7 @@ export const orderTV = {
         <div class="tv-controls" role="toolbar" aria-label="Kawalan Order TV">
           <div class="tv-seg" role="group" aria-label="Susun atur skrin">
             <button type="button" class="${prefs.layout === '3col' ? 'on' : ''}" data-tv-layout="3col" title="3 Lajur penuh">3 Lajur</button>
-            <button type="button" class="${prefs.layout === '2col' ? 'on' : ''}" data-tv-layout="2col" title="Fokus Dapur (sembunyikan Sedia Diambil)">Fokus Dapur${prefs.layout === '2col' && colReady.length ? ` <em>${colReady.length} siap</em>` : ''}</button>
+            <button type="button" class="${prefs.layout === '2col' ? 'on' : ''}" data-tv-layout="2col" title="Fokus Dapur (sembunyikan Sedia Diambil)">Fokus<span class="hide-tv-lg"> Dapur</span>${prefs.layout === '2col' && colReady.length ? ` <em>${colReady.length}</em>` : ''}</button>
             <button type="button" class="${prefs.layout === 'grid' ? 'on' : ''}" data-tv-layout="grid" title="Susunan Grid Semua Tiket">Grid</button>
           </div>
 
@@ -708,7 +717,7 @@ export const orderTV = {
           </div>
 
           <button type="button" class="tv-ctrl-btn ${prefs.batch ? 'on' : ''}" data-tv-batch title="Paparkan jumlah terkumpul setiap menu untuk dimasak serentak (Pintasan: B)">
-            📊 <span class="hide-tv-sm">Ringkasan Item</span>
+            📊 <span class="hide-tv-sm">Item</span><span class="hide-tv-lg"> Terkumpul</span>
           </button>
 
           <button type="button" class="tv-ctrl-btn" data-tv-scale title="Tukar saiz tulisan untuk TV jauh / tablet dekat (Pintasan: S)">
@@ -717,22 +726,26 @@ export const orderTV = {
 
           <button type="button" class="tv-ctrl-btn ${prefs.sound ? 'sound-on' : 'sound-off'}" data-tv-sound title="Hidupkan/matikan bunyi loceng pesanan baru (Pintasan: M)">
             ${prefs.sound ? icon.volume : icon.mute}
-            <span class="hide-tv-md">${prefs.sound ? 'Bunyi' : 'Senyap'}</span>
+            <span class="hide-tv-lg">${prefs.sound ? 'Bunyi' : 'Senyap'}</span>
             ${prefs.sound && !audioUnlocked ? '<i class="tv-audio-dot" data-tv-audio-hint title="Klik sekali untuk aktifkan audio pelayar"></i>' : ''}
           </button>
 
           <button type="button" class="tv-ctrl-btn" data-tv-history title="Lihat pesanan siap hari ini & panggil semula tiket">
-            ✅ <span>${doneTodayCount}</span> <span class="hide-tv-md">Siap</span>
+            ✅ <span>${doneTodayCount}</span> <span class="hide-tv-lg">Siap</span>
           </button>
 
-          <button type="button" class="tv-ctrl-btn" data-tv-fs title="Skrin Penuh (Pintasan: F)" aria-label="Skrin Penuh">
+          <button type="button" class="tv-ctrl-btn ${prefs.overscan ? 'on' : ''}" data-tv-overscan title="Safe Area TV / Margin Bezel (Pintasan: O)" aria-pressed="${prefs.overscan}">
+            ${safeIcon}
+          </button>
+
+          <button type="button" class="tv-ctrl-btn" data-tv-fs title="Skrin Penuh — sembunyi bar atas & bawah (Pintasan: F)" aria-label="Skrin Penuh">
             ${isFullscreen() ? icon.compress : icon.expand}
           </button>
 
           <a href="#/staff" class="tv-ctrl-btn tv-exit-btn" title="Pergi ke Kaunter Pickup / POS">
-            ${icon.store} <span class="hide-tv-sm">Kaunter</span>
+            ${icon.store} <span class="hide-tv-md">Kaunter</span>
           </a>
-          ${Store.isAdmin() ? `<a href="#/admin" class="tv-ctrl-btn tv-exit-btn hide-tv-md" title="Buka Panel Admin">${icon.chart}</a>` : ''}
+          ${Store.isAdmin() ? `<a href="#/admin" class="tv-ctrl-btn tv-exit-btn hide-tv-lg" title="Buka Panel Admin">${icon.chart}</a>` : ''}
         </div>
 
         <div class="tv-clock" data-tv-clock aria-live="off">${formatClock(new Date(now))}</div>
@@ -760,6 +773,7 @@ export const orderTV = {
 
   mount(root, ctx) {
     if (!Store.isStaff()) return;
+    activeCtx = ctx;
     startTicker();
 
     // Restore independent column scroll positions after live updates
@@ -776,8 +790,14 @@ export const orderTV = {
       });
     }, true);
 
-    if (!keyHandlerBound) {
-      keyHandlerBound = true;
+    if (!globalListenersBound) {
+      globalListenersBound = true;
+      const syncFS = () => {
+        if (document.body.dataset.chrome === 'tv') activeCtx?.refresh();
+      };
+      document.addEventListener('fullscreenchange', syncFS);
+      document.addEventListener('webkitfullscreenchange', syncFS);
+
       document.addEventListener('keydown', (e) => {
         if (document.body.dataset.chrome !== 'tv') return;
         if (document.querySelector('.modal-wrap')) return;
@@ -791,24 +811,26 @@ export const orderTV = {
           savePrefs();
           if (prefs.sound) playKitchenBell(true);
           toast(prefs.sound ? '🔊 Bunyi loceng dapur dihidupkan' : '🔇 Bunyi loceng dapur disenyapkan');
-          renderInPlace();
+          activeCtx?.refresh();
         } else if (k === 'b') {
           e.preventDefault();
           prefs.batch = !prefs.batch;
           savePrefs();
-          renderInPlace();
+          activeCtx?.refresh();
         } else if (k === 's') {
           e.preventDefault();
           const order = ['normal', 'lg', 'xl'];
           prefs.scale = order[(order.indexOf(prefs.scale) + 1) % order.length];
           savePrefs();
-          renderInPlace();
+          activeCtx?.refresh();
+        } else if (k === 'o') {
+          e.preventDefault();
+          prefs.overscan = !prefs.overscan;
+          savePrefs();
+          toast(prefs.overscan ? '🖼️ Safe Area TV (margin bezel) diaktifkan' : '🖼️ Safe Area standard (tablet/monitor)');
+          activeCtx?.refresh();
         }
       });
-    }
-
-    function renderInPlace() {
-      ctx.refresh();
     }
 
     root.addEventListener('pointerdown', unlockOnGesture, { passive: true });
@@ -871,6 +893,13 @@ export const orderTV = {
 
       if (t.closest('[data-tv-history]')) {
         return openHistoryModal();
+      }
+
+      if (t.closest('[data-tv-overscan]')) {
+        prefs.overscan = !prefs.overscan;
+        savePrefs();
+        toast(prefs.overscan ? '🖼️ Safe Area TV (margin bezel) diaktifkan' : '🖼️ Safe Area standard (tablet/monitor)');
+        return ctx.refresh();
       }
 
       if (t.closest('[data-tv-fs]')) {
