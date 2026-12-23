@@ -10,6 +10,7 @@ import { startOrderWatcher, pushOrderStatus, refreshSubscription } from './push.
 import * as C from './views/customer.js';
 import { admin } from './views/admin.js';
 import { staff } from './views/staff.js';
+import { orderTV } from './views/order-tv.js';
 import { initCustomerDrawer, syncCustomerDrawer } from './views/customer-drawer.js';
 import { startAutoPrint } from './printer.js';
 import { awardLoyalty } from './loyalty.js';
@@ -27,6 +28,7 @@ const routes = [
   [/^profile$/, C.profile],
   [/^login$/, C.login],
   [/^staff$/, staff],
+  [/^(?:tv|kitchen)$/, orderTV],
   [/^admin(?:\/([a-z-]+))?$/, admin],
 ];
 
@@ -519,6 +521,7 @@ function render(fresh = true, opts = {}) {
   // 3. Standard page render
   // -------------------------------------------------------------------------
   if (fresh) {
+    if (current?.view && current.view !== view) current.view.leave?.();
     closeAllModals();
     if (!back) view.enter?.(ctx);
   }
@@ -540,6 +543,7 @@ function render(fresh = true, opts = {}) {
   view.mount?.(root, ctx);
   bgCurrent = { view, ctx, hash, scrollY: fresh ? 0 : scrollY, root, dirty: false };
   updateNav();
+  syncThemeColor();
 
   jumpTo(fresh ? 0 : scrollY);
   if (back) returnToItem(root, back);
@@ -664,7 +668,9 @@ function syncThemeColor() {
   const dark = document.documentElement.dataset.theme === 'dark';
   const meta = document.querySelector('meta[name="theme-color"]');
   if (!meta) return;
-  if (sheetState.open && !sheetState.closing) {
+  if (current?.view === orderTV) {
+    meta.setAttribute('content', '#090f0c');
+  } else if (sheetState.open && !sheetState.closing) {
     meta.setAttribute('content', '#080d0a');
   } else {
     meta.setAttribute('content', dark ? '#111814' : '#244B38');
