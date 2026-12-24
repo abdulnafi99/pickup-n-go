@@ -736,7 +736,7 @@ async function boot() {
   refreshSubscription();
   // Bluetooth receipt printer on the counter tablet: auto-print new orders.
   startAutoPrint();
-  window.addEventListener('printer:change', () => { if (current?.view === staff) safeRefresh('printer'); });
+  window.addEventListener('printer:change', () => { if (current?.view === staff || current?.view === admin) safeRefresh('printer'); });
   window.addEventListener('notify:change', () => safeRefresh('notify'));
   // Notification clicks from the service worker
   navigator.serviceWorker?.addEventListener('message', (e) => {

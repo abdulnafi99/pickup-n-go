@@ -13,10 +13,11 @@ import { itemsHTML, totalsHTML, pickupInfoHTML, customerHTML, paymentHTML, print
 import { logoSVG } from './customer.js';
 import { bindDrawer, drawerButton } from './drawer.js';
 import { permission, enableNotifications, pushReminder } from '../push.js';
-import { posReportHTML, exportPosCSV, printPosReport } from './pos-report.js';
+import { posReportHTML, exportPosCSV, printPosReport, printPosReportViaPrinter, printSingleOrderViaPrinter } from './pos-report.js';
 import { addonsTabHTML, cloneAddons, addonsClick, addonsInput, addonsChange, menuFormAddonsHTML, saveMenuAddonLinks } from './addons-admin.js';
 import { addonsFor } from '../addons.js';
 import { tablesTabHTML, cloneTables, mountTables, tablesClick, tablesInput, tablesChange } from './tables-admin.js';
+import { receiptTabHTML, cloneReceipt, receiptClick, receiptInput, receiptChange } from './receipt-admin.js';
 import { priceRange } from '../cart.js';
 import { monthlyReportHTML, exportMonthCSV, printMonthReport, thisMonth, shiftMonth } from './monthly-report.js';
 
@@ -29,6 +30,7 @@ const TABS = [
   ['menu', 'Menu', icon.grid, 'Kedai'],
   ['addons', 'Add-on', icon.plus, 'Kedai'],
   ['tables', 'Table QR', icon.qr, 'Kedai'],
+  ['receipt', 'Resit', icon.print, 'Kedai'],
   ['pickup', 'Pickup Settings', icon.clock, 'Kedai'],
   ['settings', 'Shop & Payment', icon.settings, 'Kedai'],
   ['customers', 'Customers', icon.people, 'Pelanggan'],
@@ -40,6 +42,7 @@ const st = {
   orderQ: '',
   schedDate: todayStr(),
   repDate: todayStr(),
+  repSrc: 'all',
   mYm: thisMonth(),
   mSrc: 'all',
   menuQ: '',
@@ -49,6 +52,7 @@ const st = {
   shop: null, // working copy of shop settings
   addons: [], // working copy of add-on groups
   tables: null, // working copy of table settings
+  receipt: null, // working copy of receipt settings
 };
 
 export const catName = catNameFn;
@@ -110,6 +114,7 @@ export function openOrderModal(id, { staffMode = false } = {}) {
         </div>
       </div>
       <div class="btn-row wrap">
+        <button class="btn btn-primary" data-print-bt>${icon.print} Printer Resit</button>
         <button class="btn btn-dark" data-print>${icon.print} Print Receipt</button>
         <button class="btn btn-ghost" data-download>${icon.download} Download</button>
       </div>
@@ -133,6 +138,7 @@ export function openOrderModal(id, { staffMode = false } = {}) {
       busy(b, async () => { await Store.updateOrder(id, { payment: { ...o.payment, status } }); toast(`Payment ${status}`, status === 'Rejected' ? 'error' : 'success'); });
     } else if (b.hasAttribute('data-view-receipt')) modal(viewImage(o.payment.receipt), { title: 'Payment Receipt' });
     else if (b.hasAttribute('data-push-remind')) busy(b, async () => { await pushReminder(o); toast('Push reminder sent', 'success'); });
+    else if (b.hasAttribute('data-print-bt')) busy(b, () => printSingleOrderViaPrinter(id));
     else if (b.hasAttribute('data-print')) printReceipt(o);
     else if (b.hasAttribute('data-download')) busy(b, () => downloadReceipt(o));
   });
@@ -688,6 +694,7 @@ export const admin = {
   chrome: 'admin',
   live: (topic) => {
     const tab = currentTab;
+    if (tab === 'receipt') return topic === 'reset' || topic === 'printer';
     if (tab === 'pickup' || tab === 'settings' || tab === 'addons' || tab === 'tables') return topic === 'reset';
     return true;
   },
@@ -700,11 +707,12 @@ export const admin = {
     st.shop = cloneShop();
     st.addons = cloneAddons();
     st.tables = cloneTables();
+    st.receipt = cloneReceipt();
   },
   render(ctx) {
     if (!Store.isAdmin()) return deniedHTML('#/admin', 'admin');
     const tab = TABS.find((t) => t[0] === currentTab) || TABS[0];
-    const body = { dashboard: dashboardTab, orders: ordersTab, schedule: scheduleTab, 'pos-report': () => posReportHTML(st.repDate), 'monthly-report': () => monthlyReportHTML(st.mYm, st.mSrc), menu: menuTab, addons: () => addonsTabHTML(st.addons), tables: () => tablesTabHTML(st.tables), pickup: pickupTab, customers: customersTab, settings: settingsTab }[tab[0]]();
+    const body = { dashboard: dashboardTab, orders: ordersTab, schedule: scheduleTab, 'pos-report': () => posReportHTML(st.repDate, st.repSrc), 'monthly-report': () => monthlyReportHTML(st.mYm, st.mSrc), menu: menuTab, addons: () => addonsTabHTML(st.addons), tables: () => tablesTabHTML(st.tables), receipt: () => receiptTabHTML(st.receipt), pickup: pickupTab, customers: customersTab, settings: settingsTab }[tab[0]]();
     const pending = Store.orders.filter((o) => o.status === 'Pending Confirmation').length;
     void ctx;
     const modeBadge = Store.mode === 'firebase' ? '<b class="mode-on">● Firebase (live)</b>' : '<b class="mode-demo">● Demo mode</b>';
@@ -775,6 +783,8 @@ export const admin = {
         if (quick.dataset.quick === 'Cancelled' && !(await confirmDialog('Reject and cancel this order?', { ok: 'Reject', danger: true }))) return;
         return busy(quick, async () => { await Store.updateOrder(quick.dataset.id, { status: quick.dataset.quick }); toast(quick.dataset.quick === 'Cancelled' ? 'Order rejected' : 'Order accepted', 'success'); });
       }
+      const btOrd = t.closest('[data-rep-bt-order]');
+      if (btOrd) { e.stopPropagation(); return busy(btOrd, () => printSingleOrderViaPrinter(btOrd.dataset.repBtOrder)); }
       if (open && !t.closest('a')) return openOrderModal(open.dataset.open);
       const fs = t.closest('[data-ostatus]');
       if (fs) { st.orderStatus = fs.dataset.ostatus; return rerender(); }
@@ -786,15 +796,23 @@ export const admin = {
       if (rd) { const n = Number(rd.dataset.rday); st.repDate = n === 0 ? todayStr() : addDays(st.repDate, n); if (st.repDate > todayStr()) st.repDate = todayStr(); return rerender(); }
       const rg = t.closest('[data-rgo]');
       if (rg) { st.repDate = rg.dataset.rgo; return rerender(); }
-      if (t.closest('[data-rep-print]')) return printPosReport(st.repDate);
-      if (t.closest('[data-rep-csv]')) return exportPosCSV(st.repDate);
+      const rsrc = t.closest('[data-rsrc]');
+      if (rsrc) { st.repSrc = rsrc.dataset.rsrc; return rerender(); }
+      const btRep = t.closest('[data-rep-bt-print]');
+      if (btRep) return busy(btRep, () => printPosReportViaPrinter(st.repDate, st.repSrc));
+      if (t.closest('[data-rep-print]')) return printPosReport(st.repDate, st.repSrc);
+      if (t.closest('[data-rep-csv]')) return exportPosCSV(st.repDate, st.repSrc);
       const md = t.closest('[data-mday]');
       if (md) { const n = Number(md.dataset.mday); st.mYm = n === 0 ? thisMonth() : shiftMonth(st.mYm, n); if (st.mYm > thisMonth()) st.mYm = thisMonth(); return rerender(); }
       const ms = t.closest('[data-msrc]');
       if (ms) { st.mSrc = ms.dataset.msrc; return rerender(); }
       const mg = t.closest('[data-mgo]');
       if (mg) {
-        if (st.mSrc === 'pos') { st.repDate = mg.dataset.mgo; return ctx.go('#/admin/pos-report'); }
+        if (st.mSrc === 'pos') {
+          st.repDate = mg.dataset.mgo;
+          st.repSrc = 'pos';
+          return ctx.go('#/admin/pos-report');
+        }
         st.orderDate = mg.dataset.mgo; st.orderStatus = 'all'; st.orderQ = '';
         return ctx.go('#/admin/orders');
       }
@@ -805,6 +823,7 @@ export const admin = {
 
       if (currentTab === 'addons' && await addonsClick(t, st, rerender)) return;
       if (currentTab === 'tables' && await tablesClick(t, st, rerender)) return;
+      if (currentTab === 'receipt' && await receiptClick(t, st, rerender)) return;
 
       // Menu
       if (t.closest('[data-add-menu]')) return openMenuForm();
@@ -893,6 +912,7 @@ export const admin = {
       const t = e.target;
       if (currentTab === 'addons' && addonsInput(t, st)) return;
       if (currentTab === 'tables' && tablesInput(t, st)) return;
+      if (currentTab === 'receipt' && receiptInput(t, st)) return;
       if (t.matches('[data-oq]')) { st.orderQ = t.value; rerender({ keepFocus: '[data-oq]' }); }
       if (t.matches('[data-mq]')) { st.menuQ = t.value; rerender({ keepFocus: '[data-mq]' }); }
       if (t.matches('[data-cq]')) { st.custQ = t.value; rerender({ keepFocus: '[data-cq]' }); }
@@ -907,6 +927,7 @@ export const admin = {
       if (t.matches('[data-odate]')) { st.orderDate = t.value; rerender(); }
       if (currentTab === 'addons' && addonsChange(t, st, rerender)) return;
       if (currentTab === 'tables' && tablesChange(t, st, rerender)) return;
+      if (currentTab === 'receipt' && receiptChange(t, st, rerender)) return;
       if (t.matches('[data-mmonth]')) { st.mYm = t.value && t.value <= thisMonth() ? t.value : thisMonth(); rerender(); }
       if (t.matches('[data-rdate]')) { st.repDate = t.value && t.value <= todayStr() ? t.value : todayStr(); rerender(); }
       if (t.matches('[data-sdate]')) { st.schedDate = t.value || todayStr(); rerender(); }

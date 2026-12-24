@@ -13,7 +13,7 @@ import { logoSVG } from './customer.js';
 import { bindDrawer, drawerButton } from './drawer.js';
 import { permission, enableNotifications, pushReminder } from '../push.js';
 import { posHTML, bindPOS, posTicketCount } from './pos.js';
-import { printerState, connectPrinter, forgetPrinter, setAutoPrint, testPrint, printOrder } from '../printer.js';
+import { printerState, connectPrinter, forgetPrinter, setAutoPrint, setAutoPOSPrint, testPrint, printOrder } from '../printer.js';
 
 const st = { q: '', filter: 'todo', mode: 'orders' }; // mode: 'orders' | 'pos'
 const staffDrawer = { open: false };
@@ -52,16 +52,29 @@ function staffCard(o) {
 /** Printer section of the drawer. */
 function printerNavHTML() {
   const p = printerState();
+  const adminLink = Store.isAdmin() ? `<a data-nav href="#/admin/receipt">${icon.settings}<span>Tetapan Resit &amp; iOS</span></a>` : '';
   if (!p.supported) {
-    return `<span class="side-note">🖨️ Bluetooth printing needs Chrome on Android</span>`;
+    if (p.iosMethod === 'bridge' && p.bridgeUrl) {
+      return `<span class="side-note">🖨️ HTTP Print Bridge aktif</span>
+        <button data-nav data-printer-autopos>🧾<span>Auto-print POS</span><i class="${p.autoPOS ? 'side-ok' : 'side-off'}">${p.autoPOS ? 'On' : 'Off'}</i></button>
+        <button data-nav data-printer-auto>⚡<span>Auto-print Order App</span><i class="${p.auto ? 'side-ok' : 'side-off'}">${p.auto ? 'On' : 'Off'}</i></button>
+        ${adminLink}`;
+    }
+    return `<span class="side-note">${p.ios ? '🖨️ iOS: buka dalam app Bluefy untuk cetak Bluetooth terus, atau guna AirPrint.' : '🖨️ Cetakan Bluetooth memerlukan Chrome (Android/Desktop) atau Bluefy (iOS).'}</span>
+      <button data-nav data-printer-autopos>🧾<span>Auto-print POS</span><i class="${p.autoPOS ? 'side-ok' : 'side-off'}">${p.autoPOS ? 'On' : 'Off'}</i></button>
+      ${adminLink}`;
   }
   if (!p.paired) {
-    return `<button data-nav data-printer-connect>🖨️<span>Connect printer</span></button>`;
+    return `<button data-nav data-printer-connect>🖨️<span>${p.bluefy ? 'Connect printer (Bluefy)' : 'Connect printer'}</span></button>
+      <button data-nav data-printer-autopos>🧾<span>Auto-print POS</span><i class="${p.autoPOS ? 'side-ok' : 'side-off'}">${p.autoPOS ? 'On' : 'Off'}</i></button>
+      ${adminLink}`;
   }
   return `<button data-nav data-printer-connect ${p.connected ? 'disabled' : ''}>🖨️<span>${esc(p.name)}</span><i class="${p.connected ? 'side-ok' : 'side-off'}">${p.connected ? 'Connected' : p.connecting ? 'Connecting…' : 'Tap to reconnect'}</i></button>
+    <button data-nav data-printer-autopos>🧾<span>Auto-print POS</span><i class="${p.autoPOS ? 'side-ok' : 'side-off'}">${p.autoPOS ? 'On' : 'Off'}</i></button>
     <button data-nav data-printer-auto>⚡<span>Auto-print new orders</span><i class="${p.auto ? 'side-ok' : 'side-off'}">${p.auto ? 'On' : 'Off'}</i></button>
     <button data-nav data-printer-test>🧾<span>Test print</span>${p.waiting ? `<i class="side-off">${p.waiting} waiting</i>` : ''}</button>
-    <button data-nav data-printer-forget>✖️<span>Forget printer</span></button>`;
+    <button data-nav data-printer-forget>✖️<span>Forget printer</span></button>
+    ${adminLink}`;
 }
 
 /** Small printer indicator / reconnect button in the header. */
@@ -289,7 +302,12 @@ export const staff = {
       if (t.closest('[data-printer-auto]')) {
         const on = !printerState().auto;
         setAutoPrint(on);
-        return toast(on ? 'Auto-print is on — new orders print automatically' : 'Auto-print is off');
+        return toast(on ? 'Auto-print pesanan baru dihidupkan' : 'Auto-print pesanan baru dimatikan');
+      }
+      if (t.closest('[data-printer-autopos]')) {
+        const on = !printerState().autoPOS;
+        setAutoPOSPrint(on);
+        return toast(on ? 'Auto-print resit POS dihidupkan' : 'Auto-print resit POS dimatikan');
       }
       const pt = t.closest('[data-printer-test]');
       if (pt) return busy(pt, async () => { await testPrint(); toast('Test receipt sent to printer', 'success'); });

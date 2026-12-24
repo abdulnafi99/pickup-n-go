@@ -1080,13 +1080,16 @@ code { background: var(--soft); padding: 1px 6px; border-radius: 6px; font-size:
   body > *:not(#print-root) { display: none !important; }
   #print-root { display: block !important; }
   .print-receipt { width: 72mm; margin: 0 auto; font-family: 'Courier New', monospace; font-size: 12px; color: #000; }
+  .print-receipt.w-58 { width: 52mm; font-size: 10.5px; line-height: 1.3; }
+  .print-receipt.w-80 { width: 72mm; font-size: 12px; line-height: 1.35; }
   .print-receipt h2 { text-align: center; font-size: 16px; }
+  .print-receipt.w-58 h2 { font-size: 14px; }
   .print-receipt .c { text-align: center; }
   .print-receipt table { width: 100%; border-collapse: collapse; }
   .print-receipt td { padding: 2px 0; vertical-align: top; }
   .print-receipt .r { text-align: right; white-space: nowrap; }
   .print-receipt hr { border: 0; border-top: 1px dashed #000; }
-  @page { margin: 6mm; }
+  @page { margin: 4mm; }
 }
 
 /* ---------- Touch devices ---------------------------------------------- */
@@ -3932,3 +3935,165 @@ body[data-chrome="tv"] #app {
   .tv-clock { font-size: 1.05rem; padding: 4px 10px; }
   .tv-recall-row { flex-direction: column; align-items: flex-start; }
 }
+
+/* Laporan POS + Order App & thermal printer controls */
+.rep-subbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  margin: 0 0 12px;
+}
+.rep-subbar .mr-src { margin: 0; flex: 1 1 260px; max-width: 360px; }
+.rep-subbar .rep-date { margin: 0; }
+.rep-pr-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #4CE08A;
+  box-shadow: 0 0 0 2px rgba(76, 224, 138, .28);
+  margin-left: 2px;
+  vertical-align: middle;
+}
+.rep-src-badge {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .01em;
+}
+.rep-src-badge.is-pos { background: #E9F3EC; color: #1E6B43; }
+.rep-src-badge.is-app { background: #EBF2FB; color: #205B9E; }
+.rep-src-badge.is-table { background: #FFF2E3; color: #A6560F; }
+.rep-print-btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.rep-print-btn svg { width: 15px; height: 15px; }
+.rep-tx tr.row-void td[data-l="Sumber"],
+.rep-tx tr.row-void td[data-l="Resit"] {
+  text-decoration: none;
+  opacity: 1;
+}
+:root[data-theme="dark"] .rep-src-badge.is-pos { background: #1A3326; color: #8DD0AC; }
+:root[data-theme="dark"] .rep-src-badge.is-app { background: #1B2B40; color: #8FC0FF; }
+:root[data-theme="dark"] .rep-src-badge.is-table { background: #362514; color: #FFC078; }
+:root[data-theme="dark"] .rep-live { color: #67D994; }
+:root[data-theme="dark"] .rep-list li { border-bottom-color: rgba(255, 255, 255, .08); }
+:root[data-theme="dark"] .rep-list li.rep-total { border-top-color: rgba(255, 255, 255, .2); }
+
+/* Admin → Resit & iOS Bluetooth Printer */
+.rc-grid { align-items: start; }
+@media (min-width: 1120px) {
+  .rc-grid { grid-template-columns: 1.15fr 1fr .82fr; }
+}
+.rc-actions { margin: 12px 0 4px; }
+.rc-pill {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.rc-pill.is-ok { background: #E9F3EC; color: #1E6B43; }
+.rc-pill.is-warn { background: #FFF2E3; color: #A6560F; }
+.rc-pill.is-info { background: #EBF2FB; color: #205B9E; }
+.rc-pill.is-off { background: rgba(0, 0, 0, .06); color: var(--muted, #666); }
+.rc-method, .rc-width { max-width: 100%; }
+.rc-method button, .rc-width button { min-height: 36px; font-size: 12.5px; }
+.rc-bridge { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: rgba(0, 0, 0, .03); }
+.rc-bridge-row { display: flex; gap: 8px; align-items: center; margin: 4px 0 6px; }
+.rc-bridge-row .input { flex: 1 1 auto; }
+.rc-switches { display: grid; gap: 10px; margin-top: 6px; }
+.rc-switches .switch em { font-style: normal; font-size: 13px; line-height: 1.3; }
+.rc-ios-guide {
+  margin-top: 14px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #F4F7FB;
+  border: 1px solid #D9E4F2;
+}
+.rc-ios-guide summary {
+  cursor: pointer;
+  font-weight: 700;
+  font-size: 13px;
+  color: #1F4E85;
+}
+.rc-ios-guide ol {
+  margin: 8px 0 10px;
+  padding-left: 18px;
+  display: grid;
+  gap: 5px;
+  line-height: 1.45;
+}
+.rc-paper {
+  margin: 4px auto 0;
+  background: #FFFDF8;
+  color: #1A1A1A;
+  border: 1px dashed rgba(0, 0, 0, .2);
+  border-radius: 8px;
+  padding: 14px 12px;
+  font-family: 'Courier New', monospace;
+  font-size: 11px;
+  line-height: 1.38;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .06);
+}
+.rc-paper.w-58 { max-width: 245px; }
+.rc-paper.w-80 { max-width: 310px; font-size: 11.5px; }
+.rc-paper hr { border: 0; border-top: 1px dashed #666; margin: 7px 0; }
+.rc-p-head { display: grid; text-align: center; gap: 2px; }
+.rc-p-head strong { font-size: 14px; }
+.rc-p-head em { font-style: normal; font-weight: 700; font-size: 12px; margin-top: 2px; }
+.rc-p-row { display: flex; justify-content: space-between; gap: 8px; }
+.rc-p-sub { padding-left: 10px; font-size: 10px; opacity: .75; }
+.rc-p-total { font-size: 13px; margin-bottom: 2px; }
+.rc-p-qr { display: grid; justify-items: center; gap: 4px; text-align: center; padding: 2px 0; }
+.rc-qr-box {
+  width: 58px;
+  height: 58px;
+  border: 2px solid #222;
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  font-size: 12px;
+  background: #fff;
+}
+.rc-p-foot { margin: 0; text-align: center; }
+.rc-filter { max-width: 250px; }
+.rc-filter button { min-height: 32px; font-size: 12px; padding: 0 10px; }
+.rc-row-acts { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.rc-row-acts .btn svg { width: 14px; height: 14px; }
+.pos-print-status {
+  margin: 10px 0 0;
+  padding: 9px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+}
+.pos-print-status.is-ok { background: #E9F3EC; color: #1E6B43; }
+.pos-print-status.is-warn { background: #FFF2E3; color: #A6560F; }
+.pos-print-status.is-info { background: #EBF2FB; color: #205B9E; }
+:root[data-theme="dark"] .rc-pill.is-ok,
+:root[data-theme="dark"] .pos-print-status.is-ok { background: #1A3326; color: #8DD0AC; }
+:root[data-theme="dark"] .rc-pill.is-warn,
+:root[data-theme="dark"] .pos-print-status.is-warn { background: #362514; color: #FFC078; }
+:root[data-theme="dark"] .rc-pill.is-info,
+:root[data-theme="dark"] .pos-print-status.is-info { background: #1B2B40; color: #8FC0FF; }
+:root[data-theme="dark"] .rc-pill.is-off { background: #232F29; color: #9FB1A7; }
+:root[data-theme="dark"] .rc-bridge { background: rgba(255, 255, 255, .04); }
+:root[data-theme="dark"] .rc-ios-guide { background: #182230; border-color: #2A3C54; }
+:root[data-theme="dark"] .rc-ios-guide summary { color: #8FC0FF; }
+:root[data-theme="dark"] .rc-paper { background: #FBF8F1; color: #1B1B1B; }
+

@@ -15,6 +15,7 @@ import { icon, toast, modal, busy, confirmDialog } from '../ui.js';
 import { renderQR } from '../qr.js';
 import { printReceipt } from './shared.js';
 import { normalizeLoyaltyPhone, loyaltyResult } from '../loyalty.js';
+import { printerState, connectPrinter, printOrder, autoPrintPOSOrder } from '../printer.js';
 
 const pos = {
   q: '',
@@ -459,6 +460,23 @@ function openCheckout(refresh) {
     if (pay) {
       busy(pay, async () => {
         const r = await charge(pay.dataset.posPay);
+        const savedOrder = Store.order(r.id);
+        let printResult = { status: 'skipped' };
+        if (savedOrder) {
+          printResult = await autoPrintPOSOrder(savedOrder);
+          if (printResult.status === 'browser') {
+            printReceipt(savedOrder);
+          } else if (printResult.status === 'bluetooth') {
+            toast(`🖨️ Resit ${r.id} dicetak`, 'success', 2800);
+          } else if (printResult.status === 'bridge') {
+            toast(`🖨️ Resit ${r.id} dihantar ke Print Bridge`, 'success', 2800);
+          } else if (printResult.status === 'queued') {
+            toast(`Printer offline — resit ${r.id} menunggu sambungan`, 'error', 4500);
+          } else if (printResult.status === 'error') {
+            toast(`Auto-cetak gagal: ${printResult.error}`, 'error', 4500);
+          }
+        }
+        r.printResult = printResult;
         md.close();
         resetTicket();
         refresh();
@@ -469,6 +487,16 @@ function openCheckout(refresh) {
 }
 
 function showDone(r) {
+  const ps = printerState();
+  const pr = r.printResult || { status: 'skipped' };
+  const prNote = {
+    bluetooth: `<div class="pos-print-status is-ok">🖨️ Resit dihantar ke printer resit Bluetooth (${esc(ps.name)})</div>`,
+    bridge: `<div class="pos-print-status is-ok">🖨️ Resit dihantar ke HTTP Print Bridge</div>`,
+    queued: `<div class="pos-print-status is-warn">⏳ Printer offline — resit dalam giliran &amp; akan dicetak bila bersambung</div>`,
+    browser: `<div class="pos-print-status is-info">🖨️ Dialog cetak resit (${ps.paperWidth}mm) dibuka</div>`,
+    error: `<div class="pos-print-status is-warn">⚠️ Auto-cetak gagal: ${esc(pr.error || 'Sila cetak semula')}</div>`,
+  }[pr.status] || '';
+  const showBtBtn = (ps.supported && ps.iosMethod !== 'browser') || (ps.iosMethod === 'bridge' && !!ps.bridgeUrl);
   const md = modal(`<div class="pos-done">
       <div class="success-check">${icon.check}</div>
       <h2>Jualan berjaya</h2>
@@ -480,14 +508,31 @@ function showDone(r) {
         ${r.method === 'cash' ? `<div class="pos-change-row"><span>Baki kepada pelanggan</span><strong>${money(r.change)}</strong></div>` : ''}
         <div><span>Status</span><strong>${r.mode === 'done' ? 'Selesai' : 'Sedang disediakan (dalam senarai To Do)'}</strong></div>
       </div>
+      ${prNote}
       ${r.loyaltyPhone ? `<div class="pos-loyalty-done" data-loyalty-done>⭐ <span>${r.mode === 'done'
         ? `Menambah point Selagi Rewards ke <b>${esc(r.loyaltyPhone)}</b>…`
         : `1 cap + 10 point akan dimasukkan ke <b>${esc(r.loyaltyPhone)}</b> bila pesanan ditanda Selesai.`}</span></div>` : ''}
-      <div class="btn-row">
-        <button class="btn btn-ghost" data-print>${icon.print} Cetak Resit</button>
+      <div class="btn-row wrap">
+        ${showBtBtn ? `<button class="btn btn-dark" data-print-bt>${icon.print} Printer Resit</button>` : ''}
+        <button class="btn btn-ghost" data-print>${icon.print} ${showBtBtn ? 'Cetak Pelayar' : 'Cetak Resit'}</button>
         <button class="btn btn-primary" data-close>Jualan Baru</button>
       </div>
     </div>`, { title: 'Selesai' });
+  const btBtn = $('[data-print-bt]', md.el);
+  if (btBtn) {
+    btBtn.addEventListener('click', () => busy(btBtn, async () => {
+      const o = Store.order(r.id);
+      if (!o) return;
+      const cur = printerState();
+      if (cur.iosMethod === 'bridge' && cur.bridgeUrl) {
+        await printOrder(o, { reprint: pr.status === 'bridge' });
+        return toast(`🖨️ Resit ${r.id} dihantar ke Bridge`, 'success');
+      }
+      if (!cur.connected) await connectPrinter();
+      await printOrder(o, { reprint: pr.status === 'bluetooth' });
+      toast(`🖨️ Resit ${r.id} dicetak`, 'success');
+    }));
+  }
   $('[data-print]', md.el).addEventListener('click', () => {
     const o = Store.order(r.id);
     if (o) printReceipt(o);

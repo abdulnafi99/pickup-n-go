@@ -202,33 +202,42 @@ export async function downloadReceipt(o) {
 // ---------------------------------------------------------------------------
 export async function printReceipt(o) {
   const s = Store.settings;
-  const qr = await qrDataURL(orderQRText(o.id), 180);
+  const rc = s.receipt || {};
+  const paperW = Number(rc.paperWidth) === 80 ? 80 : 58;
+  const phone = String(rc.phone ?? s.phone ?? '').trim();
+  const headerNote = String(rc.headerNote || '').trim();
+  const footer = String(rc.footer || 'Terima kasih! Sila datang lagi.').trim();
+  const showQR = rc.showQR !== false;
+  const qr = showQR ? await qrDataURL(orderQRText(o.id), 180) : '';
   let root = document.getElementById('print-root');
   if (!root) {
     root = document.createElement('div');
     root.id = 'print-root';
     document.body.appendChild(root);
   }
-  root.innerHTML = `<div class="print-receipt">
+  const isPOS = o.source === 'pos';
+  root.innerHTML = `<div class="print-receipt w-${paperW}">
     <h2>${esc(s.shopName)}</h2>
-    <p class="c">${esc(locationName(o.location))}<br>Tel/WhatsApp: ${esc(s.phone)}</p>
+    <p class="c">${headerNote ? `${esc(headerNote)}<br>` : ''}${isPOS ? 'WALK-IN POS' : esc(locationName(o.location))}${phone ? `<br>Tel/WhatsApp: ${esc(phone)}` : ''}</p>
     <hr>
-    <p><b>Order:</b> ${esc(o.id)}<br><b>Date:</b> ${fmtDateTime(o.createdAt)}<br>
-    <b>Customer:</b> ${esc(o.customer.name)} (${esc(o.customer.phone)})<br>
-    ${(o.source === 'table' || o.orderType === 'dine-in') ? `<b>MEJA ${esc(o.table || '-')}</b> (Dine-in)<br>` : `<b>Pickup:</b> ${fmtDate(o.pickupDate)} ${fmtTime(o.pickupTime)}<br>`}
-    <b>Payment:</b> ${PAY_LABEL[o.payment.method]} — ${esc(o.payment.status)}<br>
+    <p><b>Order:</b> ${esc(o.id)}<br><b>Tarikh:</b> ${fmtDateTime(o.createdAt)}<br>
+    <b>Pelanggan:</b> ${esc(o.customer.name)}${o.customer.phone ? ` (${esc(o.customer.phone)})` : ''}<br>
+    ${isPOS && o.staff?.name ? `<b>Staff:</b> ${esc(o.staff.name)}<br>` : ''}
+    ${(o.source === 'table' || o.orderType === 'dine-in') ? `<b>MEJA ${esc(o.table || '-')}</b> (Dine-in)<br>` : isPOS ? '' : `<b>Pickup:</b> ${fmtDate(o.pickupDate)} ${fmtTime(o.pickupTime)}<br>`}
+    <b>Bayaran:</b> ${PAY_LABEL[o.payment.method] || o.payment.method} — ${esc(o.payment.status)}<br>
     <b>Status:</b> ${esc(o.status)}</p>
     <hr>
     <table>${o.items
-      .map((it) => `<tr><td>${it.qty}× ${esc(it.name)}${variantText(it.variant) ? `<br><small>${esc(variantText(it.variant))}</small>` : ''}${it.note ? `<br><small>Note: ${esc(it.note)}</small>` : ''}</td><td class="r">${money(it.unitPrice * it.qty)}</td></tr>`)
+      .map((it) => `<tr><td>${it.qty}× ${esc(it.name)}${variantText(it.variant) ? `<br><small>${esc(variantText(it.variant))}</small>` : ''}${it.note ? `<br><small>Nota: ${esc(it.note)}</small>` : ''}</td><td class="r">${money(it.unitPrice * it.qty)}</td></tr>`)
       .join('')}</table>
-    ${o.specialRequest ? `<p><i>Special: ${esc(o.specialRequest)}</i></p>` : ''}
+    ${o.specialRequest ? `<p><i>Nota: ${esc(o.specialRequest)}</i></p>` : ''}
     <hr>
-    <table><tr><td>Subtotal</td><td class="r">${money(o.subtotal)}</td></tr>
-    ${o.discount ? `<tr><td>Discount</td><td class="r">-${money(o.discount)}</td></tr>` : ''}
-    <tr><td><b>TOTAL</b></td><td class="r"><b>${money(o.total)}</b></td></tr></table>
-    ${qr ? `<p class="c"><img src="${qr}" width="140" height="140" alt="Order QR"></p>` : ''}
-    <p class="c">Terima kasih!</p>
+    <table><tr><td>Subtotal</td><td class="r">${money(o.subtotal ?? o.total)}</td></tr>
+    ${o.discount ? `<tr><td>Diskaun${o.promoCode ? ` (${esc(o.promoCode)})` : ''}</td><td class="r">-${money(o.discount)}</td></tr>` : ''}
+    <tr><td><b>JUMLAH</b></td><td class="r"><b>${money(o.total)}</b></td></tr>
+    ${o.payment?.method === 'cash' && typeof o.payment?.cashReceived === 'number' ? `<tr><td>Tunai diterima</td><td class="r">${money(o.payment.cashReceived)}</td></tr><tr><td>Baki</td><td class="r">${money(o.payment.change || 0)}</td></tr>` : ''}</table>
+    ${qr ? `<p class="c"><img src="${qr}" width="132" height="132" alt="Order QR"></p>` : ''}
+    <p class="c">${esc(footer)}</p>
   </div>`;
   setTimeout(() => window.print(), 150);
 }
