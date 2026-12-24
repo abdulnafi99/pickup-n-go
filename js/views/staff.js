@@ -195,7 +195,7 @@ export const staff = {
     const activeFilter = q || st.mode === 'pos' ? '' : st.filter;
     const isPOS = st.mode === 'pos';
 
-    return `<div class="admin staff-shell ${staffDrawer.open ? 'drawer-open' : ''}">
+    return `<div class="admin staff-shell ${isPOS ? 'pos-fullscreen' : ''} ${staffDrawer.open ? 'drawer-open' : ''}">
       <div class="admin-scrim" data-drawer-close aria-hidden="true"></div>
       <aside class="admin-side" id="admin-drawer" aria-label="Staff navigation">
         <div class="admin-brand">
@@ -230,10 +230,11 @@ export const staff = {
           <button data-logout>${icon.logout}<span>Log out</span></button>
         </div>
       </aside>
-      <main class="admin-main">
+      <main class="admin-main ${isPOS ? 'is-pos-full' : ''}">
+      ${isPOS ? posHTML({ todoCount: filterCount.todo, drawerOpen: staffDrawer.open }) : `
       <header class="admin-head">
         ${drawerButton(staffDrawer, filterCount.todo)}
-        <div class="admin-title"><h1>${isPOS ? 'POS Kaunter' : 'Pickup Counter'}</h1><small>${fmtDate(today)} • ${modeBadge}</small></div>
+        <div class="admin-title"><h1>Pickup Counter</h1><small>${fmtDate(today)} • ${modeBadge}</small></div>
         <div class="admin-head-actions">
           ${printerHeadHTML()}
           ${permission() === 'granted' ? '<span class="bell-on" title="New-order alerts are on">🔔</span>' : ''}
@@ -242,10 +243,10 @@ export const staff = {
         </div>
       </header>
       <div class="seg mode-switch">
-        <button class="${isPOS ? '' : 'on'}" data-mode="orders">${icon.bag} Pickup <i class="nav-count">${filterCount.todo}</i></button>
-        <button class="${isPOS ? 'on' : ''}" data-mode="pos">${icon.wallet} POS Walk-in</button>
-      </div>
-      ${isPOS ? posHTML() : `
+        <button class="on" data-mode="orders">${icon.bag} Pickup <i class="nav-count">${filterCount.todo}</i></button>
+        <button data-mode="pos">${icon.wallet} POS Walk-in</button>
+      </div>`}
+      ${isPOS ? '' : `
       <section class="staff">
       <div class="staff-stats">
         <div class="stat"><b>${todays.length}</b><small>Today</small></div>

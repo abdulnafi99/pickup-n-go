@@ -18,6 +18,22 @@ import { normalizeLoyaltyPhone, loyaltyResult } from '../loyalty.js';
 import { printerState, connectPrinter, printOrder, autoPrintPOSOrder } from '../printer.js';
 import { receiptWaLink } from '../whatsapp.js';
 
+const HELD_KEY = 'png.pos.held.v1';
+const TILE_MODE_KEY = 'png.pos.tileMode.v1';
+
+function loadHeld() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(HELD_KEY) || '[]');
+    return Array.isArray(raw) ? raw : [];
+  } catch { return []; }
+}
+function saveHeld(list) {
+  try { localStorage.setItem(HELD_KEY, JSON.stringify(list)); } catch { /* ignore quota */ }
+}
+function loadTileMode() {
+  try { return localStorage.getItem(TILE_MODE_KEY) === 'photo' ? 'photo' : 'color'; } catch { return 'color'; }
+}
+
 const pos = {
   q: '',
   cat: '',
@@ -25,13 +41,21 @@ const pos = {
   name: '',
   phone: '',
   note: '',
+  serviceType: 'walk-in', // 'walk-in' | 'dine-in' | 'takeaway'
   method: 'cash',
   cash: '',
   discType: 'none', // 'none' | 'percent' | 'fixed' | 'code'
   discValue: '',
   discCode: '',
-  ticketOpen: true, // phone: ticket dock expanded
+  ticketOpen: false, // phone: ticket sheet expanded
+  searchOpen: false,
+  catMenuOpen: false,
+  moreOpen: false,
+  tileMode: loadTileMode(), // 'color' | 'photo'
+  held: loadHeld(),
   lastKey: '', // highlight the line just added
+  todoCount: 0,
+  drawerOpen: false,
 };
 
 /** Discount for the current ticket: { amount, label, error }. Never more than the subtotal. */
@@ -155,7 +179,185 @@ function setQty(key, qty) {
 }
 
 function resetTicket() {
-  Object.assign(pos, { lines: [], name: '', phone: '', note: '', method: 'cash', cash: '', discType: 'none', discValue: '', discCode: '', lastKey: '', ticketOpen: true });
+  Object.assign(pos, {
+    lines: [], name: '', phone: '', note: '', serviceType: 'walk-in',
+    method: 'cash', cash: '', discType: 'none', discValue: '', discCode: '',
+    lastKey: '', ticketOpen: false, moreOpen: false,
+  });
+}
+
+function parkCurrentTicket() {
+  if (!pos.lines.length) return false;
+  const sub = ticketTotal();
+  const disc = discountInfo(sub);
+  const label = pos.name.trim() || (pos.serviceType === 'dine-in' ? 'Dine in' : pos.serviceType === 'takeaway' ? 'Bungkus' : `Tiket #${pos.held.length + 1}`);
+  pos.held.unshift({
+    id: `T${Date.now().toString(36).toUpperCase()}`,
+    at: Date.now(),
+    label,
+    lines: pos.lines.map((l) => ({ ...l })),
+    name: pos.name,
+    phone: pos.phone,
+    note: pos.note,
+    serviceType: pos.serviceType,
+    discType: pos.discType,
+    discValue: pos.discValue,
+    discCode: pos.discCode,
+    total: +(sub - disc.amount).toFixed(2),
+    count: ticketCount(),
+  });
+  pos.held = pos.held.slice(0, 20);
+  saveHeld(pos.held);
+  resetTicket();
+  return true;
+}
+
+function openHeldTicketsModal(syncAll) {
+  const md = modal('', { title: 'Tiket Disimpan' });
+  const draw = () => {
+    if (!pos.held.length) {
+      md.el.innerHTML = `<div class="empty lv-held-empty"><div class="empty-emoji">🧾</div><h3>Tiada tiket disimpan</h3><p>Tekan <b>Simpan Tiket</b> semasa melayan pelanggan lain untuk buka semula kemudian.</p></div>`;
+      return;
+    }
+    md.el.innerHTML = `<div class="lv-held-list">${pos.held.map((h) => {
+      const t = new Date(h.at).toLocaleTimeString('ms-MY', { hour: '2-digit', minute: '2-digit' });
+      return `<div class="lv-held-row" data-held-id="${esc(h.id)}">
+        <button type="button" class="lv-held-main" data-held-resume>
+          <strong>${esc(h.label)}</strong>
+          <small>${h.count} item · ${t}${h.phone ? ` · ${esc(h.phone)}` : ''}</small>
+        </button>
+        <strong class="lv-held-amt">${money(h.total)}</strong>
+        <button type="button" class="lv-ico-btn danger" data-held-del aria-label="Padam tiket">${icon.trash}</button>
+      </div>`;
+    }).join('')}</div>`;
+  };
+  draw();
+  md.el.addEventListener('click', (e) => {
+    const row = e.target.closest('[data-held-id]');
+    if (!row) return;
+    const id = row.dataset.heldId;
+    if (e.target.closest('[data-held-del]')) {
+      pos.held = pos.held.filter((x) => x.id !== id);
+      saveHeld(pos.held);
+      draw();
+      syncAll();
+      return;
+    }
+    if (e.target.closest('[data-held-resume]')) {
+      const target = pos.held.find((x) => x.id === id);
+      if (!target) return;
+      pos.held = pos.held.filter((x) => x.id !== id);
+      if (pos.lines.length) parkCurrentTicket();
+      saveHeld(pos.held);
+      Object.assign(pos, {
+        lines: target.lines.map((l) => ({ ...l })),
+        name: target.name || '',
+        phone: target.phone || '',
+        note: target.note || '',
+        serviceType: target.serviceType || 'walk-in',
+        discType: target.discType || 'none',
+        discValue: target.discValue || '',
+        discCode: target.discCode || '',
+        ticketOpen: true,
+        lastKey: '',
+      });
+      md.close();
+      syncAll();
+      toast(`Tiket "${target.label}" dibuka semula`, 'success');
+    }
+  });
+}
+
+function openCustomerModal(syncAll) {
+  const md = modal('', { title: 'Pelanggan & Nota' });
+  const draw = () => {
+    const st = loyaltyState();
+    md.el.innerHTML = `<div class="lv-cust-form">
+      <div class="pos-loyalty ${st.cls}">
+        <div class="plo-head"><span class="plo-chip">⭐ WhatsApp &amp; Selagi Rewards</span><small>Hantar resit + kumpul point</small></div>
+        <input class="input" data-cf="phone" value="${esc(pos.phone)}" placeholder="No. WhatsApp (cth: 012-345 6789)" inputmode="tel" autocomplete="off" maxlength="15">
+        <small class="plo-hint" data-cf-hint>${st.hint}</small>
+      </div>
+      <label class="label" for="lv-cname">Nama pelanggan <small>(pilihan)</small></label>
+      <input id="lv-cname" class="input" data-cf="name" value="${esc(pos.name)}" placeholder="Walk-in" maxlength="40">
+      <label class="label" for="lv-cnote">Nota pesanan <small>(pilihan)</small></label>
+      <input id="lv-cnote" class="input" data-cf="note" value="${esc(pos.note)}" placeholder="cth: kurang manis, bungkus asing" maxlength="120">
+      <div class="btn-row">
+        ${pos.phone || pos.name || pos.note ? `<button type="button" class="btn btn-ghost" data-cf-clear>Kosongkan</button>` : ''}
+        <button type="button" class="btn btn-primary btn-lg" data-cf-save>Simpan</button>
+      </div>
+    </div>`;
+  };
+  draw();
+  md.el.addEventListener('input', (e) => {
+    const f = e.target.dataset.cf;
+    if (!f) return;
+    pos[f] = e.target.value;
+    if (f === 'phone') {
+      const st = loyaltyState();
+      const box = md.el.querySelector('.pos-loyalty');
+      if (box) box.className = `pos-loyalty ${st.cls}`;
+      const hint = md.el.querySelector('[data-cf-hint]');
+      if (hint) hint.innerHTML = st.hint;
+    }
+  });
+  md.el.addEventListener('click', (e) => {
+    if (e.target.closest('[data-cf-clear]')) {
+      pos.phone = ''; pos.name = ''; pos.note = '';
+      draw();
+      return;
+    }
+    if (e.target.closest('[data-cf-save]')) {
+      md.close();
+      syncAll();
+    }
+  });
+}
+
+function openDiscountModal(syncAll) {
+  const md = modal('', { title: 'Diskaun / Kod Promo' });
+  const draw = () => {
+    const sub = ticketTotal();
+    md.el.innerHTML = `<div class="lv-disc-modal">
+      ${discountHTML(sub)}
+      <div class="lv-disc-sum">${sumHTML(sub)}</div>
+      <div class="btn-row">
+        <button type="button" class="btn btn-ghost" data-dm-clear>Buang Diskaun</button>
+        <button type="button" class="btn btn-primary btn-lg" data-dm-done>Selesai</button>
+      </div>
+    </div>`;
+  };
+  draw();
+  md.el.addEventListener('input', (e) => {
+    const df = e.target.dataset.disc;
+    if (!df) return;
+    pos[df] = df === 'discValue' ? e.target.value.replace(/[^0-9.]/g, '') : e.target.value;
+    if (df === 'discValue') {
+      const sub = ticketTotal();
+      const d = discountInfo(sub);
+      const sum = md.el.querySelector('.lv-disc-sum');
+      if (sum) sum.innerHTML = sumHTML(sub);
+      const msg = md.el.querySelector('[data-disc-msg]');
+      if (msg) { msg.className = `pos-disc-msg ${d.error ? 'danger' : 'ok'}`; msg.textContent = d.error || (d.amount ? `✓ Diskaun ${d.label} = −${money(d.amount)}` : ''); }
+    }
+  });
+  md.el.addEventListener('click', (e) => {
+    const dt = e.target.closest('[data-disc-type]');
+    if (dt) { pos.discType = dt.dataset.discType; pos.discValue = ''; pos.discCode = ''; return draw(); }
+    const dq = e.target.closest('[data-disc-quick]');
+    if (dq) { pos.discValue = dq.dataset.discQuick; return draw(); }
+    if (e.target.closest('[data-disc-apply]')) {
+      const d = discountInfo(ticketTotal());
+      if (d.error) toast(d.error, 'error');
+      else if (d.amount) toast(`Kod ${d.label} digunakan`, 'success');
+      return draw();
+    }
+    if (e.target.closest('[data-dm-clear]')) {
+      pos.discType = 'none'; pos.discValue = ''; pos.discCode = '';
+      md.close(); syncAll(); return;
+    }
+    if (e.target.closest('[data-dm-done]')) { md.close(); syncAll(); }
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -166,55 +368,120 @@ function filteredMenu() {
     .sort((a, b) => (b.available - a.available) || a.name.localeCompare(b.name));
 }
 
+/** Loyverse-style flat color & shape mapping per menu category/item. */
+function tileTone(m) {
+  const cat = String(m.category || '').toLowerCase();
+  const name = String(m.name || '').toLowerCase();
+  if (/add[\s-]?on|extra|topping|baju|merch|side|lain/.test(cat) || /^add[\s-]?on\b/.test(name)) return 'grey';
+  if (/kudap|snack|goreng|makan|food|meal|rice|nasi|mee|mi\b|pasta|roti|pastry|cake|kek|dessert|waffle/.test(cat)) return 'red';
+  if (/refresh|fruit|juice|jus|soda|mojito|sparkl|tea|teh|mango|berry|apple|peach|lemon|lychee/.test(cat)) return 'amber';
+  if (/choco|coklat|cocoa|milo|signature|special|combo|set\b|milkshake|frappe/.test(cat)) return 'blue';
+  if (/coffee|kopi|drink|minum|latte|espresso|matcha|mocha|americano/.test(cat)) return 'lime';
+  const palette = ['lime', 'amber', 'blue', 'red', 'grey'];
+  let hash = 0;
+  for (let i = 0; i < cat.length; i++) hash = (hash * 31 + cat.charCodeAt(i)) | 0;
+  return palette[Math.abs(hash) % palette.length];
+}
+
+function activeCatLabel() {
+  if (!pos.cat) return 'Semua item';
+  return categories().find((c) => c.id === pos.cat)?.name || pos.cat;
+}
+
 function menuGridInnerHTML(list = filteredMenu()) {
   const qtyIn = (id) => pos.lines.filter((l) => l.menuId === id).reduce((s, l) => s + l.qty, 0);
   if (!list.length) {
     return `<div class="empty pos-empty"><div class="empty-emoji">🔍</div><h3>Tiada menu dijumpai</h3><p>Cuba kata kunci atau kategori lain.</p>${pos.q || pos.cat ? `<button type="button" class="btn btn-ghost btn-sm" data-pos-reset-filter>Reset penapis</button>` : ''}</div>`;
   }
-  return `<div class="pos-grid">${list.map((m) => {
+  const isPhoto = pos.tileMode === 'photo';
+  return `<div class="lv-grid ${isPhoto ? 'is-photo' : ''}">${list.map((m) => {
     const n = qtyIn(m.id);
     const r = priceRange(m);
+    const tone = tileTone(m);
     const priceLabel = m.available
-      ? (r.max > r.min ? `<small>dari</small> ${money(r.min)}` : money(r.min))
+      ? (r.max > r.min ? `dari ${money(r.min)}` : money(r.min))
       : 'Sold out';
-    return `<button type="button" class="pos-item ${m.available ? '' : 'off'} ${n ? 'in' : ''}" data-pos-add="${esc(m.id)}" ${m.available ? '' : 'disabled'} aria-label="Tambah ${esc(m.name)}">
-      ${n ? `<i class="pos-qty" aria-label="${n} dalam cart">${n}</i>` : ''}
-      <span class="pos-art">${itemVisual(m)}</span>
-      <span class="pos-name">${esc(m.name)}</span>
-      <span class="pos-price">${priceLabel}</span>
-      ${m.available && hasChoices(m) ? `<span class="pos-var-hint">${hasVariations(m) ? 'Variasi' : '+ Add-on'}</span>` : ''}
+    const hasVar = m.available && hasChoices(m);
+    return `<button type="button" class="lv-tile tone-${tone} ${tone === 'red' && !isPhoto ? 'is-octagon' : ''} ${m.available ? '' : 'off'} ${n ? 'in' : ''}" data-pos-add="${esc(m.id)}" ${m.available ? '' : 'disabled'} aria-label="Tambah ${esc(m.name)}">
+      ${n ? `<i class="lv-qty" aria-label="${n} dalam tiket">${n}</i>` : ''}
+      ${isPhoto ? `<span class="lv-tile-art">${itemVisual(m)}</span>` : ''}
+      <span class="lv-tile-name">${esc(m.name)}</span>
+      <span class="lv-tile-price">${priceLabel}${hasVar ? ' • +' : ''}</span>
     </button>`;
   }).join('')}</div>`;
 }
 
-/** Right-hand Cart & Detail panel (split-screen on tablet/desktop, dock on phone). */
+function catMenuInnerHTML() {
+  const cats = categories();
+  const total = Store.menu.length;
+  const countOf = (id) => Store.menu.filter((m) => m.category === id).length;
+  return `<button type="button" class="lv-pop-item ${!pos.cat ? 'on' : ''}" data-pos-cat=""><span>Semua item</span><small>${total}</small></button>
+    ${cats.map((c) => `<button type="button" class="lv-pop-item ${pos.cat === c.id ? 'on' : ''}" data-pos-cat="${esc(c.id)}"><span>${esc(c.name)}</span><small>${countOf(c.id)}</small></button>`).join('')}`;
+}
+
+function catBarInnerHTML() {
+  const cats = categories().slice(0, 4);
+  return `${cats.map((c) => `<button type="button" role="tab" aria-selected="${pos.cat === c.id}" class="lv-cattab ${pos.cat === c.id ? 'on' : ''}" data-pos-cat="${esc(c.id)}">${esc(c.name)}</button>`).join('')}
+    <button type="button" role="tab" aria-selected="${!pos.cat}" class="lv-cattab lv-cattab-all ${!pos.cat ? 'on' : ''}" data-pos-cat="" aria-label="Semua item" title="Semua item">${icon.grid}</button>`;
+}
+
+/** Right-hand Loyverse-style Ticket panel. */
 function ticketInnerHTML() {
   const lines = ticketLines();
   const count = ticketCount();
   const sub = ticketTotal();
   const disc = discountInfo(sub);
   const net = +(sub - disc.amount).toFixed(2);
-  const hasDuitNow = Store.settings.payments?.duitnow !== false;
+  const heldCount = pos.held.length;
+  const hasCust = !!(pos.phone || pos.name || pos.note);
+  const ps = printerState();
 
   return `
-    <div class="pt-head-wrap">
-      <button type="button" class="pt-head" data-t-toggle aria-expanded="${pos.ticketOpen}">
-        <span class="pt-title">${icon.receipt} <span>Cart &amp; Detail</span><b>${count} item${lines.length ? ` · ${lines.length} baris` : ''}</b></span>
-        <span class="pt-sub">${money(net)}</span>
-        <span class="pt-chev">${icon.chevronDown}</span>
+    <div class="lv-thead">
+      <button type="button" class="lv-thead-title" data-t-toggle aria-expanded="${pos.ticketOpen}">
+        <span class="lv-title-txt">Tiket</span>
+        ${count ? `<i class="lv-tcount">${count}</i>` : ''}
       </button>
-      ${count ? `<button type="button" class="pt-clear-ico" data-pos-clear title="Kosongkan cart" aria-label="Kosongkan cart">${icon.trash}</button>` : ''}
-    </div>
-    ${count ? `<ul class="pt-lines">${lines.map((l) => `<li class="pt-line ${l.key === pos.lastKey ? 'just' : ''}" data-key="${esc(l.key)}">
-        <span class="pt-thumb" aria-hidden="true">${itemVisual(l.item)}</span>
-        <div class="pt-main">
-          <strong>${esc(l.item.name)}</strong>
-          ${variantText(l.variant) ? `<small class="pt-var">${esc(variantText(l.variant))}</small>` : ''}
-          ${l.note ? `<small class="pt-note">Nota: ${esc(l.note)}</small>` : ''}
-          <small class="muted pt-meta">${money(l.unitPrice)} / unit${hasChoices(l.item) ? ` · <button type="button" class="link-btn" data-t-edit>Ubah</button>` : ''}</small>
+      <div class="lv-thead-actions">
+        <button type="button" class="lv-ico-btn ${hasCust ? 'has-dot' : ''}" data-pos-cust title="Pelanggan / WhatsApp / Rewards" aria-label="Pelanggan dan WhatsApp">${icon.user}</button>
+        <div class="lv-more-wrap">
+          <button type="button" class="lv-ico-btn" data-pos-more title="Lagi pilihan" aria-label="Pilihan tiket" aria-expanded="${pos.moreOpen}">${icon.more}</button>
+          ${pos.moreOpen ? `<div class="lv-popover lv-more-pop" role="menu">
+            <button type="button" role="menuitem" class="lv-pop-item" data-pos-disc-open><span>Diskaun / Kod promo</span>${disc.amount ? `<small class="ok">−${money(disc.amount)}</small>` : ''}</button>
+            <button type="button" role="menuitem" class="lv-pop-item" data-pos-tile-mode><span>Gaya grid: ${pos.tileMode === 'photo' ? 'Foto' : 'Warna'}</span><small>Tukar</small></button>
+            <button type="button" role="menuitem" class="lv-pop-item" data-printer-connect><span>${ps.connected ? `Printer: ${esc(ps.name || 'Aktif')}` : 'Sambung printer'}</span></button>
+            <button type="button" role="menuitem" class="lv-pop-item" data-mode="orders"><span>Pesanan Pickup</span>${pos.todoCount ? `<small class="warn">${pos.todoCount}</small>` : ''}</button>
+            ${count ? `<button type="button" role="menuitem" class="lv-pop-item danger" data-pos-clear><span>Kosongkan tiket</span></button>` : ''}
+          </div>` : ''}
         </div>
-        <div class="pt-side">
-          <strong class="pt-total">${money(l.lineTotal)}</strong>
+      </div>
+    </div>
+
+    <div class="lv-stype-wrap">
+      <select class="lv-stype" data-pos-stype aria-label="Jenis pesanan">
+        <option value="walk-in" ${pos.serviceType === 'walk-in' ? 'selected' : ''}>Walk-in</option>
+        <option value="dine-in" ${pos.serviceType === 'dine-in' ? 'selected' : ''}>Dine in</option>
+        <option value="takeaway" ${pos.serviceType === 'takeaway' ? 'selected' : ''}>Bungkus</option>
+      </select>
+      <span class="lv-stype-chev" aria-hidden="true">${icon.chevronDown}</span>
+    </div>
+
+    ${hasCust ? `<button type="button" class="lv-cust-chip" data-pos-cust>
+      <span>${esc(pos.name || 'Walk-in')}${pos.phone ? ` · ${esc(pos.phone)}` : ''}${pos.note ? ` — ${esc(pos.note)}` : ''}</span>
+      <small>Ubah</small>
+    </button>` : ''}
+
+    ${count ? `<ul class="lv-lines">${lines.map((l) => `<li class="lv-line ${l.key === pos.lastKey ? 'just' : ''}" data-key="${esc(l.key)}">
+        <div class="lv-line-top">
+          <div class="lv-line-main">
+            <strong>${esc(l.item.name)} <span class="lv-line-x">× ${l.qty}</span></strong>
+            ${variantText(l.variant) ? `<small class="lv-var">${esc(variantText(l.variant))}</small>` : ''}
+            ${l.note ? `<small class="lv-note">Nota: ${esc(l.note)}</small>` : ''}
+          </div>
+          <strong class="lv-line-total">${money(l.lineTotal)}</strong>
+        </div>
+        <div class="lv-line-ctrl">
+          <small class="muted">${money(l.unitPrice)} / unit${hasChoices(l.item) ? ` · <button type="button" class="link-btn" data-t-edit>Ubah</button>` : ''}</small>
           <div class="pt-qty">
             <button type="button" data-t-dec aria-label="Kurang ${esc(l.item.name)}">${l.qty === 1 ? icon.trash : icon.minus}</button>
             <output aria-label="Kuantiti">${l.qty}</output>
@@ -222,60 +489,74 @@ function ticketInnerHTML() {
           </div>
         </div>
       </li>`).join('')}</ul>
-      <div class="pt-summary">
-        <div class="pt-sum-row"><span>Subtotal</span><span>${money(sub)}</span></div>
-        ${disc.amount ? `<div class="pt-sum-row is-disc"><span>Diskaun (${esc(disc.label)})</span><span>−${money(disc.amount)}</span></div>` : ''}
-        <div class="pt-sum-row is-grand"><span>Jumlah</span><strong>${money(net)}</strong></div>
-      </div>
-      <div class="pt-actions">
-        ${hasDuitNow ? `<div class="pt-quick-pay">
-          <button type="button" class="btn btn-ghost btn-sm" data-pos-quick-pay="cash">Tunai</button>
-          <button type="button" class="btn btn-ghost btn-sm" data-pos-quick-pay="duitnow">DuitNow QR</button>
-        </div>` : ''}
-        <button type="button" class="btn btn-accent btn-lg pt-pay-btn" data-pos-checkout>${icon.wallet} Bayar ${money(net)}</button>
+      <div class="lv-summary">
+        ${disc.amount ? `<div class="lv-sum-row"><span>Subtotal</span><span>${money(sub)}</span></div>
+        <button type="button" class="lv-sum-row is-disc" data-pos-disc-open><span>Diskaun (${esc(disc.label)})</span><span>−${money(disc.amount)}</span></button>` : ''}
+        <div class="lv-sum-row is-grand"><span>Jumlah</span><strong>${money(net)}</strong></div>
       </div>`
-    : `<div class="pt-empty">${icon.bag}<p>Cart kosong</p><small>Tekan item menu di sebelah kiri untuk mula pesanan. Butiran, kuantiti dan jumlah akan dipaparkan di sini.</small></div>`}
-  `;
-}
+    : `<div class="lv-empty"><p>Tiada item</p><small>Tekan item menu di sebelah kiri untuk mula pesanan.</small></div>`}
 
-function ticketHTML() {
-  const count = ticketCount();
-  return `<aside class="pos-ticket ${count ? '' : 'is-empty'} ${pos.ticketOpen ? 'open' : ''}" aria-label="Cart dan butiran pesanan" data-pos-ticket>${ticketInnerHTML()}</aside>`;
+    <div class="lv-actions">
+      <button type="button" class="lv-btn lv-btn-held" data-pos-held ${!count && !heldCount ? '' : ''}>${count ? 'SIMPAN TIKET' : heldCount ? `TIKET (${heldCount})` : 'TIKET'}</button>
+      <button type="button" class="lv-btn lv-btn-charge" data-pos-checkout ${count ? '' : 'disabled'}>${count ? `BAYAR ${money(net)}` : 'BAYAR'}</button>
+    </div>
+  `;
 }
 
 function posBarHTML() {
   const count = ticketCount();
   const net = payable();
-  return `<div class="pos-bar ${count ? '' : 'empty'}" data-pos-bar>
-    <div class="pos-bar-sum"><small>${count} item</small><strong>${money(net)}</strong></div>
-    ${count ? `<button type="button" class="btn btn-ghost btn-sm" data-pos-clear aria-label="Kosongkan cart">${icon.trash}<span class="hide-sm">Kosongkan</span></button>` : ''}
-    <button type="button" class="btn btn-accent btn-lg" data-pos-checkout ${count ? '' : 'disabled'}>${icon.wallet} Bayar</button>
+  return `<div class="lv-mobile-bar ${count ? 'has' : ''}" data-pos-bar>
+    <button type="button" class="lv-mb-ticket" data-t-toggle aria-expanded="${pos.ticketOpen}">
+      <span>${pos.ticketOpen ? 'Tutup Tiket' : 'Lihat Tiket'}</span>
+      <b>${count} item · ${money(net)}</b>
+    </button>
+    <button type="button" class="lv-btn lv-btn-charge" data-pos-checkout ${count ? '' : 'disabled'}>BAYAR</button>
   </div>`;
 }
 
-export function posHTML() {
-  const cats = categories();
+export function posHTML({ todoCount = 0, drawerOpen = false } = {}) {
+  pos.todoCount = todoCount;
+  pos.drawerOpen = drawerOpen;
   const list = filteredMenu();
   const count = ticketCount();
-  return `<div class="pos-layout ${count ? 'has-items' : ''} ${pos.ticketOpen ? 'ticket-open' : ''}" data-pos-layout>
-    <section class="pos" aria-label="Senarai menu POS">
-      <div class="pos-top">
-        <div class="pos-tools">
-          <div class="search pos-search">
-            ${icon.search}
-            <input type="search" data-pos-q value="${esc(pos.q)}" placeholder="Cari menu… (tekan /)" autocomplete="off" enterkeyhint="search">
-            <button type="button" class="pos-q-clear ${pos.q ? '' : 'hidden'}" data-pos-q-clear aria-label="Kosongkan carian">${icon.x}</button>
-          </div>
-          <span class="pos-count" data-pos-count>${list.length} menu</span>
+  const ps = printerState();
+  return `<div class="lv-pos ${count ? 'has-items' : ''} ${pos.ticketOpen ? 'ticket-open' : ''}" data-pos-layout>
+    <section class="lv-left" aria-label="Senarai menu POS">
+      <header class="lv-topbar ${pos.searchOpen ? 'is-searching' : ''}">
+        <button type="button" class="lv-bar-btn lv-menu-btn" data-drawer-toggle aria-controls="admin-drawer" aria-expanded="${drawerOpen}" aria-label="Buka menu navigasi">
+          ${icon.menu}
+          ${todoCount ? `<i class="lv-dot-badge" aria-label="${todoCount} pesanan baru">${todoCount > 9 ? '9+' : todoCount}</i>` : ''}
+        </button>
+
+        <div class="lv-catdrop-wrap" data-lv-catdrop>
+          <button type="button" class="lv-catdrop-btn" data-pos-catdrop aria-expanded="${pos.catMenuOpen}">
+            <span data-pos-catlabel>${esc(activeCatLabel())}</span>
+            ${icon.chevronDown}
+          </button>
+          <div class="lv-popover lv-cat-pop ${pos.catMenuOpen ? '' : 'hidden'}" data-pos-catpop role="menu">${catMenuInnerHTML()}</div>
         </div>
-        <div class="chip-scroll pos-cats" role="tablist" aria-label="Kategori menu">
-          <button type="button" role="tab" aria-selected="${!pos.cat}" class="fchip ${!pos.cat ? 'on' : ''}" data-pos-cat="">Semua</button>
-          ${cats.map((c) => `<button type="button" role="tab" aria-selected="${pos.cat === c.id}" class="fchip ${pos.cat === c.id ? 'on' : ''}" data-pos-cat="${esc(c.id)}">${esc(c.icon)} ${esc(c.name)}</button>`).join('')}
+
+        <div class="lv-searchbar" data-pos-searchbar>
+          <input type="search" data-pos-q value="${esc(pos.q)}" placeholder="Cari menu…" autocomplete="off" enterkeyhint="search">
+          <button type="button" class="lv-bar-btn" data-pos-q-clear aria-label="Tutup carian">${icon.x}</button>
         </div>
-      </div>
-      <div class="pos-grid-wrap" data-pos-grid>${menuGridInnerHTML(list)}</div>
+
+        <div class="lv-topbar-right">
+          ${ps.connected ? `<span class="lv-bt-dot" title="Printer bersambung: ${esc(ps.name)}"></span>` : ''}
+          <button type="button" class="lv-bar-btn" data-pos-search-open aria-label="Cari menu" title="Cari menu (/)">${icon.search}</button>
+        </div>
+      </header>
+
+      <div class="lv-grid-wrap" data-pos-grid>${menuGridInnerHTML(list)}</div>
+
+      <nav class="lv-catbar" role="tablist" aria-label="Kategori pantas" data-pos-catbar>
+        ${catBarInnerHTML()}
+      </nav>
     </section>
-    ${ticketHTML()}
+
+    <div class="lv-sheet-scrim" data-t-toggle aria-hidden="true"></div>
+    <aside class="lv-ticket ${count ? '' : 'is-empty'} ${pos.ticketOpen ? 'open' : ''}" aria-label="Tiket pesanan" data-pos-ticket>${ticketInnerHTML()}</aside>
   </div>
   ${posBarHTML()}`;
 }
@@ -399,7 +680,7 @@ async function charge(mode) {
     customer: { uid: u.id, name: pos.name.trim() || 'Walk-in', phone: loyalty.phone, email: '' },
     loyaltyOptIn: !!loyalty.phone, // Selagi Rewards: server adds 1 stamp + 10 pts when the sale is Completed
     items: lines.map((l) => ({ menuId: l.menuId, name: l.item.name, art: l.item.art || '', unitPrice: l.unitPrice, qty: l.qty, variant: l.variant, note: l.note || '' })),
-    specialRequest: pos.note.trim(),
+    specialRequest: [pos.serviceType === 'dine-in' ? '[Dine in]' : pos.serviceType === 'takeaway' ? '[Bungkus]' : '', pos.note.trim()].filter(Boolean).join(' '),
     subtotal,
     discount: disc.amount,
     promoCode: disc.amount ? disc.label : '',
@@ -657,7 +938,7 @@ function showDone(r) {
 
 // ---------------------------------------------------------------------------
 function scrollLastLine(root) {
-  const just = $('.pt-line.just', root);
+  const just = $('.lv-line.just', root);
   if (!just) return;
   const list = just.parentElement;
   if (list) list.scrollTop = Math.max(0, just.offsetTop - list.offsetTop - list.clientHeight + just.offsetHeight + 10);
@@ -667,15 +948,19 @@ function patchGrid(root) {
   const list = filteredMenu();
   const grid = $('[data-pos-grid]', root);
   if (grid) grid.innerHTML = menuGridInnerHTML(list);
-  const cnt = $('[data-pos-count]', root);
-  if (cnt) cnt.textContent = `${list.length} menu`;
-  const clr = $('[data-pos-q-clear]', root);
-  if (clr) clr.classList.toggle('hidden', !pos.q);
-  root.querySelectorAll('[data-pos-cat]').forEach((b) => {
-    const on = b.dataset.posCat === pos.cat;
-    b.classList.toggle('on', on);
-    b.setAttribute('aria-selected', on ? 'true' : 'false');
-  });
+  const label = $('[data-pos-catlabel]', root);
+  if (label) label.textContent = activeCatLabel();
+  const catpop = $('[data-pos-catpop]', root);
+  if (catpop) {
+    catpop.innerHTML = catMenuInnerHTML();
+    catpop.classList.toggle('hidden', !pos.catMenuOpen);
+  }
+  const catbtn = $('[data-pos-catdrop]', root);
+  if (catbtn) catbtn.setAttribute('aria-expanded', pos.catMenuOpen ? 'true' : 'false');
+  const catbar = $('[data-pos-catbar]', root);
+  if (catbar) catbar.innerHTML = catBarInnerHTML();
+  const topbar = $('.lv-topbar', root);
+  if (topbar) topbar.classList.toggle('is-searching', !!pos.searchOpen);
 }
 
 function patchItemBadges(root) {
@@ -684,15 +969,15 @@ function patchItemBadges(root) {
   root.querySelectorAll('[data-pos-add]').forEach((btn) => {
     const n = counts[btn.dataset.posAdd] || 0;
     btn.classList.toggle('in', n > 0);
-    let badge = btn.querySelector('.pos-qty');
+    let badge = btn.querySelector('.lv-qty');
     if (n > 0) {
       if (!badge) {
         badge = document.createElement('i');
-        badge.className = 'pos-qty';
+        badge.className = 'lv-qty';
         btn.prepend(badge);
       }
       badge.textContent = String(n);
-      badge.setAttribute('aria-label', `${n} dalam cart`);
+      badge.setAttribute('aria-label', `${n} dalam tiket`);
     } else if (badge) {
       badge.remove();
     }
@@ -715,7 +1000,6 @@ function patchTicketAndChrome(root) {
   }
   const bar = $('[data-pos-bar]', root);
   if (bar) bar.outerHTML = posBarHTML();
-  // Sync drawer badge count without rerendering the entire staff shell
   const navBtn = root.querySelector('.admin-nav [data-mode="pos"]');
   if (navBtn) {
     let nc = navBtn.querySelector('.nav-count');
@@ -734,41 +1018,121 @@ export function bindPOS(root, ctx) {
   scrollLastLine(root);
   const input = $('[data-pos-q]', root);
   const syncAll = () => { patchGrid(root); patchTicketAndChrome(root); };
+  const closePopovers = () => {
+    let changed = false;
+    if (pos.catMenuOpen) { pos.catMenuOpen = false; changed = true; const p = $('[data-pos-catpop]', root); p?.classList.add('hidden'); $('[data-pos-catdrop]', root)?.setAttribute('aria-expanded', 'false'); }
+    if (pos.moreOpen) { pos.moreOpen = false; changed = true; patchTicketAndChrome(root); }
+    return changed;
+  };
 
   input?.addEventListener('input', () => {
     pos.q = input.value;
-    patchGrid(root);
+    const grid = $('[data-pos-grid]', root);
+    if (grid) grid.innerHTML = menuGridInnerHTML(filteredMenu());
   });
   input?.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && pos.q) {
+    if (e.key === 'Escape') {
       e.preventDefault();
-      pos.q = '';
-      input.value = '';
-      patchGrid(root);
+      if (pos.q) {
+        pos.q = ''; input.value = '';
+        patchGrid(root);
+      } else {
+        pos.searchOpen = false;
+        patchGrid(root);
+      }
     }
   });
-  // Quick keyboard shortcut: press "/" on desktop/tablet to search immediately
+
+  // Keyboard shortcuts: "/" opens search, Escape closes open popovers/search
   const onKey = (e) => {
-    if (e.key !== '/' || !root.isConnected || !$('[data-pos-layout]', root)) return;
+    if (!root.isConnected || !$('[data-pos-layout]', root)) return;
+    if (e.key === 'Escape' && !document.querySelector('.modal-backdrop')) {
+      if (closePopovers()) return;
+      if (pos.searchOpen) { pos.searchOpen = false; pos.q = ''; if (input) input.value = ''; patchGrid(root); }
+      return;
+    }
+    if (e.key !== '/') return;
     const tag = document.activeElement?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.querySelector('.modal-backdrop')) return;
     e.preventDefault();
-    input?.focus();
-    input?.select?.();
+    pos.searchOpen = true;
+    patchGrid(root);
+    requestAnimationFrame(() => { input?.focus(); input?.select?.(); });
   };
   if (window.__pngPosKeyHandler) window.removeEventListener('keydown', window.__pngPosKeyHandler);
   window.__pngPosKeyHandler = onKey;
   window.addEventListener('keydown', onKey);
 
+  // Close popovers on outside click
+  const onDocClick = (e) => {
+    if (!root.isConnected || !$('[data-pos-layout]', root)) return;
+    if (pos.catMenuOpen && !e.target.closest('[data-lv-catdrop]')) {
+      pos.catMenuOpen = false;
+      $('[data-pos-catpop]', root)?.classList.add('hidden');
+      $('[data-pos-catdrop]', root)?.setAttribute('aria-expanded', 'false');
+    }
+    if (pos.moreOpen && !e.target.closest('.lv-more-wrap')) {
+      pos.moreOpen = false;
+      patchTicketAndChrome(root);
+    }
+  };
+  if (window.__pngPosDocClick) document.removeEventListener('click', window.__pngPosDocClick);
+  window.__pngPosDocClick = onDocClick;
+  document.addEventListener('click', onDocClick);
+
+  root.addEventListener('change', (e) => {
+    if (e.target.matches('[data-pos-stype]')) {
+      pos.serviceType = e.target.value;
+    }
+  });
+
   root.addEventListener('click', async (e) => {
     const t = e.target;
+    if (t.closest('[data-pos-search-open]')) {
+      pos.catMenuOpen = false;
+      pos.searchOpen = true;
+      patchGrid(root);
+      requestAnimationFrame(() => { input?.focus(); });
+      return;
+    }
     if (t.closest('[data-pos-q-clear]')) {
-      pos.q = '';
-      if (input) { input.value = ''; input.focus(); }
+      if (pos.q) {
+        pos.q = '';
+        if (input) { input.value = ''; input.focus(); }
+      } else {
+        pos.searchOpen = false;
+      }
       return patchGrid(root);
     }
+    if (t.closest('[data-pos-catdrop]')) {
+      pos.catMenuOpen = !pos.catMenuOpen;
+      if (pos.moreOpen) { pos.moreOpen = false; patchTicketAndChrome(root); }
+      const p = $('[data-pos-catpop]', root);
+      if (p) p.classList.toggle('hidden', !pos.catMenuOpen);
+      $('[data-pos-catdrop]', root)?.setAttribute('aria-expanded', pos.catMenuOpen ? 'true' : 'false');
+      return;
+    }
+    if (t.closest('[data-pos-more]')) {
+      pos.moreOpen = !pos.moreOpen;
+      return patchTicketAndChrome(root);
+    }
+    if (t.closest('[data-pos-tile-mode]')) {
+      pos.tileMode = pos.tileMode === 'photo' ? 'color' : 'photo';
+      try { localStorage.setItem(TILE_MODE_KEY, pos.tileMode); } catch { /* ignore */ }
+      pos.moreOpen = false;
+      return syncAll();
+    }
+    if (t.closest('[data-pos-disc-open]')) {
+      pos.moreOpen = false;
+      patchTicketAndChrome(root);
+      return openDiscountModal(syncAll);
+    }
+    if (t.closest('[data-pos-cust]')) {
+      pos.moreOpen = false;
+      return openCustomerModal(syncAll);
+    }
     if (t.closest('[data-pos-reset-filter]')) {
-      pos.q = ''; pos.cat = '';
+      pos.q = ''; pos.cat = ''; pos.searchOpen = false;
       if (input) input.value = '';
       return patchGrid(root);
     }
@@ -785,6 +1149,7 @@ export function bindPOS(root, ctx) {
     const cat = t.closest('[data-pos-cat]');
     if (cat) {
       pos.cat = cat.dataset.posCat;
+      pos.catMenuOpen = false;
       patchGrid(root);
       const wrap = $('[data-pos-grid]', root);
       if (wrap) wrap.scrollTop = 0;
@@ -797,7 +1162,7 @@ export function bindPOS(root, ctx) {
       }
       return;
     }
-    const tl = t.closest('.pt-line');
+    const tl = t.closest('.lv-line');
     if (tl) {
       const line = pos.lines.find((x) => x.key === tl.dataset.key);
       if (!line) return;
@@ -806,17 +1171,25 @@ export function bindPOS(root, ctx) {
       if (t.closest('[data-t-edit]')) return openVariantPicker(line.menuId, () => patchTicketAndChrome(root), line.key);
       return;
     }
+    if (t.closest('[data-pos-held]')) {
+      if (pos.lines.length) {
+        if (parkCurrentTicket()) {
+          toast('Tiket disimpan. Boleh layan pelanggan seterusnya.', 'success');
+          syncAll();
+        }
+        return;
+      }
+      return openHeldTicketsModal(syncAll);
+    }
     if (t.closest('[data-pos-clear]')) {
-      if (await confirmDialog('Kosongkan semua item dalam cart?', { ok: 'Kosongkan', danger: true })) {
+      pos.moreOpen = false;
+      if (await confirmDialog('Kosongkan semua item dalam tiket?', { ok: 'Kosongkan', danger: true })) {
         resetTicket();
         syncAll();
+      } else {
+        patchTicketAndChrome(root);
       }
       return;
-    }
-    const qp = t.closest('[data-pos-quick-pay]');
-    if (qp) {
-      pos.method = qp.dataset.posQuickPay;
-      return openCheckout(syncAll);
     }
     if (t.closest('[data-pos-checkout]')) return openCheckout(syncAll);
   });
