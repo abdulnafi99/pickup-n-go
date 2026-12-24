@@ -10,12 +10,13 @@ import { categories } from '../categories.js';
 import { itemVisual } from '../food-art.js';
 import { defaultVariant, unitPrice, variantText, normalizeVariant, priceRange } from '../cart.js';
 import { addonsFor, addonsHTML, toggleAddon } from '../addons.js';
-import { $, esc, money, orderId, todayStr } from '../utils.js';
+import { $, esc, money, orderId, todayStr, isValidPhone } from '../utils.js';
 import { icon, toast, modal, busy, confirmDialog } from '../ui.js';
 import { renderQR } from '../qr.js';
 import { printReceipt } from './shared.js';
 import { normalizeLoyaltyPhone, loyaltyResult } from '../loyalty.js';
 import { printerState, connectPrinter, printOrder, autoPrintPOSOrder } from '../printer.js';
+import { receiptWaLink } from '../whatsapp.js';
 
 const pos = {
   q: '',
@@ -288,8 +289,8 @@ function checkoutHTML() {
     ${sumHTML(subtotal)}
 
     <div class="pos-loyalty ${loyaltyState().cls}">
-      <div class="plo-head"><span class="plo-chip">⭐ Selagi Rewards</span><small>1 cap + 10 point setiap jualan</small></div>
-      <input class="input" data-pf="phone" value="${esc(pos.phone)}" placeholder="No. telefon pelanggan (cth: 012-345 6789)" inputmode="tel" autocomplete="off" maxlength="15" aria-describedby="pos-loyalty-hint">
+      <div class="plo-head"><span class="plo-chip">⭐ WhatsApp &amp; Selagi Rewards</span><small>Hantar resit + kumpul point</small></div>
+      <input class="input" data-pf="phone" value="${esc(pos.phone)}" placeholder="No. WhatsApp pelanggan (cth: 012-345 6789)" inputmode="tel" autocomplete="off" maxlength="15" aria-describedby="pos-loyalty-hint">
       <small id="pos-loyalty-hint" class="plo-hint" data-loyalty-hint>${loyaltyState().hint}</small>
     </div>
 
@@ -497,6 +498,9 @@ function showDone(r) {
     error: `<div class="pos-print-status is-warn">⚠️ Auto-cetak gagal: ${esc(pr.error || 'Sila cetak semula')}</div>`,
   }[pr.status] || '';
   const showBtBtn = (ps.supported && ps.iosMethod !== 'browser') || (ps.iosMethod === 'bridge' && !!ps.bridgeUrl);
+  const initPhone = r.loyaltyPhone || '';
+  const initOrder = Store.order(r.id);
+  const initWaValid = !!initOrder && isValidPhone(initPhone);
   const md = modal(`<div class="pos-done">
       <div class="success-check">${icon.check}</div>
       <h2>Jualan berjaya</h2>
@@ -509,6 +513,14 @@ function showDone(r) {
         <div><span>Status</span><strong>${r.mode === 'done' ? 'Selesai' : 'Sedang disediakan (dalam senarai To Do)'}</strong></div>
       </div>
       ${prNote}
+      <div class="pos-wa-box">
+        <label class="label" for="pos-wa-phone">Hantar Resit WhatsApp <small>(pilihan)</small></label>
+        <div class="pos-wa-row">
+          <input id="pos-wa-phone" class="input sm" data-wa-phone value="${esc(initPhone)}" placeholder="cth: 012-345 6789" inputmode="tel" autocomplete="off" maxlength="16">
+          <a class="btn btn-wa btn-sm ${initWaValid ? '' : 'is-disabled'}" data-wa-send href="${initWaValid ? esc(receiptWaLink(initOrder, initPhone)) : '#'}" target="_blank" rel="noopener" aria-disabled="${initWaValid ? 'false' : 'true'}">${icon.whatsapp} Hantar</a>
+        </div>
+        <small class="muted" data-wa-hint>${initWaValid ? 'Tekan Hantar untuk buka WhatsApp dengan resit lengkap.' : 'Masukkan no. WhatsApp pelanggan untuk hantar resit terus.'}</small>
+      </div>
       ${r.loyaltyPhone ? `<div class="pos-loyalty-done" data-loyalty-done>⭐ <span>${r.mode === 'done'
         ? `Menambah point Selagi Rewards ke <b>${esc(r.loyaltyPhone)}</b>…`
         : `1 cap + 10 point akan dimasukkan ke <b>${esc(r.loyaltyPhone)}</b> bila pesanan ditanda Selesai.`}</span></div>` : ''}
@@ -518,6 +530,36 @@ function showDone(r) {
         <button class="btn btn-primary" data-close>Jualan Baru</button>
       </div>
     </div>`, { title: 'Selesai' });
+  const waInput = $('[data-wa-phone]', md.el);
+  const waSend = $('[data-wa-send]', md.el);
+  const waHint = $('[data-wa-hint]', md.el);
+  const syncWa = () => {
+    const o = Store.order(r.id);
+    const val = waInput?.value.trim() || '';
+    const ok = !!o && isValidPhone(val);
+    if (waSend) {
+      waSend.href = ok ? receiptWaLink(o, val) : '#';
+      waSend.classList.toggle('is-disabled', !ok);
+      waSend.setAttribute('aria-disabled', ok ? 'false' : 'true');
+    }
+    if (waHint) {
+      waHint.textContent = !val
+        ? 'Masukkan no. WhatsApp pelanggan untuk hantar resit terus.'
+        : ok
+          ? 'Tekan Hantar untuk buka WhatsApp dengan resit lengkap.'
+          : 'Nombor tidak sah — guna format Malaysia (cth: 0123456789).';
+      waHint.classList.toggle('danger', !!val && !ok);
+    }
+  };
+  waInput?.addEventListener('input', syncWa);
+  waSend?.addEventListener('click', (e) => {
+    const val = waInput?.value.trim() || '';
+    if (!isValidPhone(val)) {
+      e.preventDefault();
+      toast('Masukkan no. WhatsApp pelanggan yang sah dulu.', 'error');
+      waInput?.focus();
+    }
+  });
   const btBtn = $('[data-print-bt]', md.el);
   if (btBtn) {
     btBtn.addEventListener('click', () => busy(btBtn, async () => {

@@ -8,7 +8,7 @@ import { ART_OPTIONS, normalizeArt, artForCategory, itemVisual, foodArt } from '
 import { $, $$, esc, money, uid, todayStr, addDays, fmtDate, fmtTime, fmtDateTime, compressImage, parseDate, DAYS_LONG, isValidPhone } from '../utils.js';
 import { icon, toast, modal, confirmDialog, busy, badge } from '../ui.js';
 import { generateSlots } from '../pickup.js';
-import { waLink, reminderMessage, statusMessage, PAY_LABEL, locationName } from '../whatsapp.js';
+import { waLink, receiptWaLink, reminderMessage, statusMessage, PAY_LABEL, locationName } from '../whatsapp.js';
 import { itemsHTML, totalsHTML, pickupInfoHTML, customerHTML, paymentHTML, printReceipt, downloadReceipt, viewImage, trackerHTML } from './shared.js';
 import { logoSVG } from './customer.js';
 import { bindDrawer, drawerButton } from './drawer.js';
@@ -116,6 +116,7 @@ export function openOrderModal(id, { staffMode = false } = {}) {
       <div class="btn-row wrap">
         <button class="btn btn-primary" data-print-bt>${icon.print} Printer Resit</button>
         <button class="btn btn-dark" data-print>${icon.print} Print Receipt</button>
+        ${o.customer?.phone ? `<a class="btn btn-wa" href="${esc(receiptWaLink(o))}" target="_blank" rel="noopener">${icon.whatsapp} Resit WhatsApp</a>` : ''}
         <button class="btn btn-ghost" data-download>${icon.download} Download</button>
       </div>
     </div>`;

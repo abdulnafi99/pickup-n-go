@@ -4,9 +4,9 @@
 // live receipt preview, and recent receipts reprint list.
 // ---------------------------------------------------------------------------
 import { Store } from '../store.js';
-import { esc, money, fmtDateTime } from '../utils.js';
-import { icon, toast, busy, badge, confirmDialog } from '../ui.js';
-import { PAY_LABEL } from '../whatsapp.js';
+import { esc, money, fmtDateTime, isValidPhone } from '../utils.js';
+import { icon, toast, busy, badge, confirmDialog, modal } from '../ui.js';
+import { PAY_LABEL, receiptWaLink } from '../whatsapp.js';
 import { printReceipt, downloadReceipt } from './shared.js';
 import {
   printerState,
@@ -125,6 +125,7 @@ function recentOrdersHTML() {
           <td data-l="Resit">
             <div class="rc-row-acts">
               <button type="button" class="btn btn-primary btn-xs" data-rc-bt="${esc(o.id)}" title="Cetak melalui printer resit Bluetooth / Bridge">${icon.print} Resit</button>
+              <button type="button" class="btn btn-wa btn-xs" data-rc-wa="${esc(o.id)}" title="Hantar resit melalui WhatsApp" aria-label="Hantar resit WhatsApp ${esc(o.id)}">${icon.whatsapp}</button>
               <button type="button" class="btn btn-ghost btn-xs" data-rc-airprint="${esc(o.id)}" title="Cetak pelayar / AirPrint">${icon.print}</button>
               <button type="button" class="btn btn-ghost btn-xs" data-rc-png="${esc(o.id)}" title="Muat turun PNG">${icon.download}</button>
               <button type="button" class="btn btn-ghost btn-xs" data-rc-bin="${esc(o.id)}" title="Muat turun fail ESC/POS (.bin)">ESC</button>
@@ -381,6 +382,40 @@ export async function receiptClick(t, st, rerender) {
   if (bt) {
     const o = Store.order(bt.dataset.rcBt);
     if (o) busy(bt, () => printOrderViaPreferred(o));
+    return true;
+  }
+
+  const wa = t.closest('[data-rc-wa]');
+  if (wa) {
+    const o = Store.order(wa.dataset.rcWa);
+    if (o) {
+      const initPhone = o.customer?.phone || '';
+      const ok = isValidPhone(initPhone);
+      const md = modal(`<div class="pos-wa-box">
+        <p class="small muted" style="margin:0 0 8px">Order <b>${esc(o.id)}</b> • ${money(o.total)}</p>
+        <label class="label" for="rc-wa-phone">No. WhatsApp pelanggan</label>
+        <div class="pos-wa-row">
+          <input id="rc-wa-phone" class="input sm" data-rc-wa-phone value="${esc(initPhone)}" placeholder="cth: 012-345 6789" inputmode="tel" maxlength="16">
+          <a class="btn btn-wa btn-sm ${ok ? '' : 'is-disabled'}" data-rc-wa-send href="${ok ? esc(receiptWaLink(o, initPhone)) : '#'}" target="_blank" rel="noopener">${icon.whatsapp} Hantar</a>
+        </div>
+        <small class="muted" data-rc-wa-hint>${ok ? 'Tekan Hantar untuk buka WhatsApp dengan resit lengkap.' : 'Masukkan no. WhatsApp pelanggan yang sah.'}</small>
+      </div>`, { title: 'Hantar Resit WhatsApp' });
+      const inp = md.el.querySelector('[data-rc-wa-phone]');
+      const send = md.el.querySelector('[data-rc-wa-send]');
+      const hint = md.el.querySelector('[data-rc-wa-hint]');
+      inp?.addEventListener('input', () => {
+        const val = inp.value.trim();
+        const valid = isValidPhone(val);
+        send.href = valid ? receiptWaLink(o, val) : '#';
+        send.classList.toggle('is-disabled', !valid);
+        hint.textContent = valid ? 'Tekan Hantar untuk buka WhatsApp dengan resit lengkap.' : 'Nombor tidak sah — guna format Malaysia (cth: 0123456789).';
+      });
+      send?.addEventListener('click', (e) => {
+        if (!isValidPhone(inp.value.trim())) { e.preventDefault(); toast('Masukkan no. WhatsApp yang sah.', 'error'); inp.focus(); }
+        else md.close();
+      });
+      setTimeout(() => inp?.focus(), 60);
+    }
     return true;
   }
 

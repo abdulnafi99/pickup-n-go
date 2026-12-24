@@ -4097,3 +4097,23 @@ body[data-chrome="tv"] #app {
 :root[data-theme="dark"] .rc-ios-guide summary { color: #8FC0FF; }
 :root[data-theme="dark"] .rc-paper { background: #FBF8F1; color: #1B1B1B; }
 
+/* POS & Admin WhatsApp Receipt Box */
+.pos-wa-box {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 12px;
+  background: #EFF8F2;
+  border: 1px solid #CBE6D4;
+  text-align: left;
+  display: grid;
+  gap: 6px;
+}
+.pos-wa-box .label { margin: 0; font-size: 12.5px; }
+.pos-wa-row { display: flex; gap: 8px; align-items: center; }
+.pos-wa-row .input { flex: 1 1 auto; }
+.pos-wa-row .btn { flex: 0 0 auto; white-space: nowrap; }
+.pos-wa-row .btn.is-disabled { opacity: .5; pointer-events: auto; }
+.pos-wa-box small.danger { color: var(--danger, #c62828); }
+:root[data-theme="dark"] .pos-wa-box { background: #18291F; border-color: #2B4C38; }
+
+

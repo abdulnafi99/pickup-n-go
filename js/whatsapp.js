@@ -121,6 +121,52 @@ export function contactShopLink(orderIdText = '') {
   return waLink(Store.settings.whatsapp, text);
 }
 
+/** Formatted receipt message for sending straight to the customer's WhatsApp. */
+export function receiptMessage(o) {
+  const s = Store.settings;
+  const rc = s.receipt || {};
+  const isPOS = o.source === 'pos';
+  const payLabel = isDine(o) && o.payment?.method === 'cash'
+    ? 'Bayar di Kaunter'
+    : (PAY_LABEL[o.payment?.method] || o.payment?.method || '-');
+  const footer = String(rc.footer || 'Terima kasih! Sila datang lagi.').trim();
+  const phone = String(rc.phone ?? s.phone ?? '').trim();
+  const created = new Date(o.createdAt || Date.now());
+  const dateStr = fmtDate(o.pickupDate || created.toISOString().slice(0, 10), false);
+  const timeStr = created.toTimeString().slice(0, 5);
+
+  return [
+    `🧾 *RESIT — ${s.shopName}*`,
+    rc.headerNote ? String(rc.headerNote).trim() : null,
+    phone ? `Tel: ${phone}` : null,
+    ``,
+    `No. Pesanan: *${o.id}*`,
+    `Tarikh: ${dateStr} • ${timeStr}`,
+    `Jenis: ${isPOS ? 'Walk-in POS' : isDine(o) ? `Dine-in (Meja ${o.table || '-'})` : `Pickup ${fmtTime(o.pickupTime)}`}`,
+    `Nama: ${o.customer?.name || (isPOS ? 'Walk-in' : '-')}`,
+    isPOS && o.staff?.name ? `Staff: ${o.staff.name}` : null,
+    ``,
+    `*Item:*`,
+    itemLines(o),
+    o.specialRequest ? `\n🗒️ Nota: ${o.specialRequest}` : null,
+    ``,
+    o.discount > 0 ? `Subtotal: ${money(o.subtotal ?? o.total)}` : null,
+    o.discount > 0 ? `Diskaun${o.promoCode ? ` (${o.promoCode})` : ''}: -${money(o.discount)}` : null,
+    `*JUMLAH: ${money(o.total)}*`,
+    `Bayaran: ${payLabel} (${o.payment?.status || '-'})`,
+    o.payment?.method === 'cash' && typeof o.payment?.cashReceived === 'number'
+      ? `Tunai Diterima: ${money(o.payment.cashReceived)}\nBaki: ${money(o.payment.change || 0)}`
+      : null,
+    o.loyaltyOptIn && o.customer?.phone ? `\n⭐ Selagi Rewards: +1 cap & 10 mata dikreditkan ke ${o.customer.phone}.` : null,
+    ``,
+    footer,
+  ].filter((l) => l !== null).join('\n');
+}
+
+export function receiptWaLink(o, phone) {
+  return waLink(phone ?? o.customer?.phone ?? '', receiptMessage(o));
+}
+
 export function openWhatsApp(url) {
   // Note: passing 'noopener' makes window.open return null, so clear opener manually.
   const w = window.open(url, '_blank');
