@@ -26,6 +26,8 @@ const SETTINGS_KEY = 'png_printer'; // { id, name, auto, autoPOS, iosMethod, bri
 const PRINTED_KEY = 'png_printed';  // order ids already printed on this device
 
 // GATT services used by common 58mm / 80mm BLE receipt printers.
+// NOTE: Standard services like 1800 (Generic Access) / 1801 / 180a / 180f are
+// intentionally excluded — writing ESC/POS bytes to them disconnects printers.
 const SERVICES = [
   '000018f0-0000-1000-8000-00805f9b34fb',
   'e7810a71-73ae-499d-8c15-faa9aef0c3f2',
@@ -34,21 +36,58 @@ const SERVICES = [
   '0000ffe0-0000-1000-8000-00805f9b34fb',
   '0000fee7-0000-1000-8000-00805f9b34fb',
   '0000ae30-0000-1000-8000-00805f9b34fb',
-  '00001800-0000-1000-8000-00805f9b34fb',
 ];
+
+const IGNORED_SERVICES = new Set([
+  '00001800-0000-1000-8000-00805f9b34fb', // Generic Access
+  '00001801-0000-1000-8000-00805f9b34fb', // Generic Attribute
+  '0000180a-0000-1000-8000-00805f9b34fb', // Device Information
+  '0000180f-0000-1000-8000-00805f9b34fb', // Battery Service
+  '00001802-0000-1000-8000-00805f9b34fb', // Immediate Alert
+  '00001803-0000-1000-8000-00805f9b34fb', // Link Loss
+  '00001804-0000-1000-8000-00805f9b34fb', // Tx Power
+  '00001805-0000-1000-8000-00805f9b34fb', // Current Time
+  '00001812-0000-1000-8000-00805f9b34fb', // HID
+]);
+
+// Known ESC/POS write characteristic UUIDs per printer service (highest priority).
+const PREFERRED_CHARS = {
+  '000018f0-0000-1000-8000-00805f9b34fb': ['00002af1-0000-1000-8000-00805f9b34fb'],
+  'e7810a71-73ae-499d-8c15-faa9aef0c3f2': ['bef8d6c9-9c21-4c9e-b632-bd58c1009f9f'],
+  '49535343-fe7d-4ae5-8fa9-9fafd205e455': ['49535343-8841-43f4-a8d4-ecbe34729bb3', '49535343-1e4d-4bd9-ba61-23c647249616'],
+  '0000ff00-0000-1000-8000-00805f9b34fb': ['0000ff02-0000-1000-8000-00805f9b34fb'],
+  '0000ffe0-0000-1000-8000-00805f9b34fb': ['0000ffe1-0000-1000-8000-00805f9b34fb'],
+  '0000fee7-0000-1000-8000-00805f9b34fb': ['0000fec7-0000-1000-8000-00805f9b34fb'],
+  '0000ae30-0000-1000-8000-00805f9b34fb': ['0000ae01-0000-1000-8000-00805f9b34fb'],
+};
 
 const readJSON = (k, f) => { try { return JSON.parse(localStorage.getItem(k)) ?? f; } catch { return f; } };
 const writeJSON = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* ignore */ } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const normUuid = (u) => String(u || '').toLowerCase();
 
 let device = null;
 let characteristic = null;
 let connecting = false;
+let connectPromise = null;
+let forgetting = false;
 let retryTimer = null;
-let pending = []; // orders waiting for the printer to come back
+let retries = 0;
+let flushTimer = null;
+let pending = []; // order ids waiting for the printer to come back
+const pendingAttempts = new Map();
+const MAX_PENDING_ATTEMPTS = 2;
+let lastEmitSig = '';
 
 const localSettings = () => readJSON(SETTINGS_KEY, {});
-const emit = () => window.dispatchEvent(new CustomEvent('printer:change'));
+const isLinkLive = () => !!characteristic && (!device?.gatt || device.gatt.connected === true);
+const emit = (force = false) => {
+  const s = localSettings();
+  const sig = `${isLinkLive()}|${connecting}|${!!s.id}|${s.name || ''}|${pending.length}|${s.iosMethod || ''}|${s.auto !== false}|${s.autoPOS}|${s.fallbackBrowser}`;
+  if (!force && sig === lastEmitSig) return;
+  lastEmitSig = sig;
+  window.dispatchEvent(new CustomEvent('printer:change'));
+};
 
 // ---------------------------------------------------------------------------
 // Platform & config helpers
@@ -109,7 +148,7 @@ export function printerState() {
     iosMethod: s.iosMethod || (supported ? 'bluetooth' : 'browser'),
     bridgeUrl: String(s.bridgeUrl || '').trim(),
     paired: !!s.id,
-    connected: !!characteristic,
+    connected: isLinkLive(),
     connecting,
     name: s.name || device?.name || 'Printer',
     auto: s.auto !== false,
@@ -146,79 +185,131 @@ export function setIOSPrintMethod(iosMethod, bridgeUrl) {
 // ---------------------------------------------------------------------------
 // Connect / reconnect (Android Chrome, Desktop Chrome/Edge, iOS Bluefy)
 // ---------------------------------------------------------------------------
-async function pickWritableFromServices(services) {
-  for (const svc of services) {
-    let chars = [];
-    try { chars = await svc.getCharacteristics(); } catch { continue; }
-    // Prefer writeWithoutResponse for speed on 58mm/80mm printers, then write
-    const c = chars.find((ch) => ch.properties?.writeWithoutResponse)
-      || chars.find((ch) => ch.properties?.write);
-    if (c) return c;
+function pickCharInService(svcUuid, chars) {
+  const writable = chars.filter((ch) => ch.properties?.write || ch.properties?.writeWithoutResponse);
+  if (!writable.length) return null;
+  const saved = localSettings();
+  if (saved.charUuid) {
+    const exactSaved = writable.find((ch) => normUuid(ch.uuid) === normUuid(saved.charUuid));
+    if (exactSaved) return exactSaved;
   }
-  return null;
+  const preferred = PREFERRED_CHARS[normUuid(svcUuid)] || [];
+  for (const uuid of preferred) {
+    const hit = writable.find((ch) => normUuid(ch.uuid) === uuid);
+    if (hit) return hit;
+  }
+  // Prefer characteristics that support ACK (write) for flow-control stability
+  return writable.find((ch) => ch.properties?.write) || writable[0];
+}
+
+async function tryService(svc) {
+  const su = normUuid(svc.uuid);
+  if (IGNORED_SERVICES.has(su)) return null;
+  let chars = [];
+  try { chars = await svc.getCharacteristics(); } catch { return null; }
+  const ch = pickCharInService(su, chars);
+  return ch ? { ch, serviceUuid: su, charUuid: normUuid(ch.uuid) } : null;
 }
 
 async function findWritable(server) {
-  // Primary path: enumerate all exposed primary services.
-  try {
-    const services = await server.getPrimaryServices();
-    const ch = await pickWritableFromServices(services);
-    if (ch) return ch;
-  } catch {
-    // Some iOS Bluefy / BLE stacks reject unfiltered getPrimaryServices().
-  }
-  // Fallback path: probe known ESC/POS thermal printer service UUIDs one by one.
-  for (const uuid of SERVICES) {
+  const saved = localSettings();
+  // 1) Fast path: try the previously working printer service first.
+  const orderedServices = [
+    ...(saved.serviceUuid ? [normUuid(saved.serviceUuid)] : []),
+    ...SERVICES.filter((u) => u !== normUuid(saved.serviceUuid)),
+  ];
+  for (const uuid of orderedServices) {
     try {
       const svc = await server.getPrimaryService(uuid);
-      const ch = await pickWritableFromServices([svc]);
-      if (ch) return ch;
-    } catch { /* try next UUID */ }
+      const hit = await tryService(svc);
+      if (hit) return hit;
+    } catch { /* service not present on this printer */ }
   }
+  // 2) Fallback: scan remaining non-ignored services (unknown vendor UUIDs).
+  try {
+    const services = await server.getPrimaryServices();
+    for (const svc of services) {
+      const hit = await tryService(svc);
+      if (hit) return hit;
+    }
+  } catch { /* some iOS Bluefy stacks reject unfiltered discovery */ }
   return null;
 }
 
+function isDisconnectError(err) {
+  const msg = String(err?.message || err || '').toLowerCase();
+  const name = String(err?.name || '').toLowerCase();
+  return name === 'networkerror'
+    || msg.includes('disconnected')
+    || msg.includes('gatt server')
+    || msg.includes('no longer available')
+    || msg.includes('not connected');
+}
+
 function onDisconnected() {
+  if (forgetting) return;
   characteristic = null;
+  clearTimeout(flushTimer);
+  flushTimer = null;
   emit();
-  scheduleReconnect();
+  if (!connecting) scheduleReconnect();
+}
+
+function bindDevice(dev) {
+  if (device === dev) return;
+  device?.removeEventListener('gattserverdisconnected', onDisconnected);
+  device = dev;
+  device.addEventListener('gattserverdisconnected', onDisconnected);
 }
 
 async function attach(dev) {
-  if (device !== dev) {
-    device?.removeEventListener('gattserverdisconnected', onDisconnected);
-    device = dev;
-    device.addEventListener('gattserverdisconnected', onDisconnected);
-  }
+  if (connectPromise) return connectPromise;
+  bindDevice(dev);
   connecting = true;
   emit();
-  try {
-    const server = device.gatt.connected ? device.gatt : await device.gatt.connect();
-    const ch = await findWritable(server);
-    if (!ch) {
-      try { device.gatt.disconnect(); } catch { /* ignore */ }
-      throw new Error('Printer ini tiada saluran Bluetooth LE (BLE). Pastikan ia menyokong BLE.');
+  connectPromise = (async () => {
+    try {
+      const server = dev.gatt.connected ? dev.gatt : await dev.gatt.connect();
+      // Give cheap thermal printers a moment after GATT connect before discovery
+      await sleep(isIOS() ? 220 : 120);
+      const found = await findWritable(server);
+      if (!found) {
+        try { dev.gatt.disconnect(); } catch { /* ignore */ }
+        throw new Error('Printer ini tiada saluran cetak BLE yang serasi. Pastikan ia menyokong Bluetooth LE.');
+      }
+      characteristic = found.ch;
+      retries = 0;
+      clearTimeout(retryTimer);
+      retryTimer = null;
+      // Save working service/char hint so reconnect is fast and picks the exact print pipe
+      const prev = localSettings();
+      if (prev.id) {
+        writeJSON(SETTINGS_KEY, { ...prev, serviceUuid: found.serviceUuid, charUuid: found.charUuid });
+      }
+      // Wait briefly before flushing pending jobs so the printer buffer settles
+      clearTimeout(flushTimer);
+      if (pending.length) {
+        flushTimer = setTimeout(() => { flushTimer = null; if (isLinkLive()) flushPending(); }, 450);
+      }
+      return found.ch;
+    } finally {
+      connecting = false;
+      connectPromise = null;
+      emit();
     }
-    characteristic = ch;
-    clearTimeout(retryTimer);
-    retryTimer = null;
-    flushPending();
-  } finally {
-    connecting = false;
-    emit();
-  }
+  })();
+  return connectPromise;
 }
 
-let retries = 0;
 function scheduleReconnect() {
-  if (!device || retryTimer) return;
-  const delay = Math.min(30000, 2000 * 2 ** Math.min(retries, 4)); // 2s, 4s, 8s, 16s, 30s…
+  if (forgetting || !device || retryTimer || connecting || isLinkLive()) return;
+  const delay = Math.min(30000, 1200 * 2 ** Math.min(retries, 4)); // 1.2s, 2.4s, 4.8s, 9.6s, 19.2s, 30s
   retryTimer = setTimeout(async () => {
     retryTimer = null;
+    if (forgetting || !device || isLinkLive()) return;
     retries++;
     try {
       await attach(device);
-      retries = 0;
     } catch {
       scheduleReconnect();
     }
@@ -234,10 +325,14 @@ export async function connectPrinter() {
         : 'Cetakan Bluetooth memerlukan Chrome di Android / Desktop (atau Bluefy di iOS).'
     );
   }
-  // Already paired on this device: try a quiet reconnect first.
-  if (device && !characteristic) {
+  if (isLinkLive()) return printerState();
+  // Already paired on this session: try a quiet reconnect first.
+  if (device) {
     try { await attach(device); return printerState(); } catch { /* fall back to the picker */ }
   }
+  // Try saved permission handle before popping the picker.
+  if (await reconnectSaved()) return printerState();
+
   let dev;
   try {
     dev = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: SERVICES });
@@ -245,24 +340,37 @@ export async function connectPrinter() {
     if (e.name === 'NotFoundError') throw new Error('Tiada printer dipilih.');
     throw e;
   }
+  // Clear stale cached UUIDs if user switched to a different printer
+  const prev = localSettings();
+  const nextId = dev.id || dev.name || 'ble-printer';
+  if (prev.id && prev.id !== nextId) {
+    writeJSON(SETTINGS_KEY, { ...prev, serviceUuid: '', charUuid: '' });
+  }
   await attach(dev);
   patchLocal({
-    id: dev.id || dev.name || 'ble-printer',
+    id: nextId,
     name: dev.name || 'Printer',
     iosMethod: 'bluetooth',
   });
   return printerState();
 }
 
-/** After a reload, reconnect to the saved printer without a tap (where supported). */
+/** After a reload or drop, reconnect to the saved printer without a tap (where supported). */
 export async function reconnectSaved() {
   const s = localSettings();
-  if (!s.id || characteristic || connecting || !printerSupported()) return false;
-  if (device) { try { await attach(device); return true; } catch { scheduleReconnect(); return false; } }
+  if (!s.id || !printerSupported()) return false;
+  if (isLinkLive()) return true;
+  if (connecting && connectPromise) {
+    try { await connectPromise; return isLinkLive(); } catch { return false; }
+  }
+  if (device) {
+    try { await attach(device); return true; } catch { scheduleReconnect(); return false; }
+  }
   if (typeof navigator.bluetooth.getDevices !== 'function') return false;
   try {
     const devices = await navigator.bluetooth.getDevices();
-    const dev = devices.find((d) => d.id === s.id);
+    const dev = devices.find((d) => d.id && d.id === s.id)
+      || (s.name ? devices.find((d) => d.name && d.name === s.name) : null);
     if (!dev) return false;
     await attach(dev);
     return true;
@@ -272,13 +380,19 @@ export async function reconnectSaved() {
 }
 
 export function forgetPrinter() {
+  forgetting = true;
   clearTimeout(retryTimer);
+  clearTimeout(flushTimer);
   retryTimer = null;
+  flushTimer = null;
+  retries = 0;
   try { device?.gatt?.disconnect(); } catch { /* ignore */ }
   device?.removeEventListener('gattserverdisconnected', onDisconnected);
   device = null;
   characteristic = null;
+  connectPromise = null;
   pending = [];
+  pendingAttempts.clear();
   const prev = localSettings();
   writeJSON(SETTINGS_KEY, {
     auto: prev.auto,
@@ -287,7 +401,8 @@ export function forgetPrinter() {
     iosMethod: prev.iosMethod,
     bridgeUrl: prev.bridgeUrl,
   });
-  emit();
+  forgetting = false;
+  emit(true);
 }
 
 // ---------------------------------------------------------------------------
@@ -428,14 +543,15 @@ function orderReceipt(o, { reprint = false } = {}) {
       : (o.customer?.phone
         ? `+1 cap & 10 mata untuk ${o.customer.phone} apabila selesai. Imbas:`
         : 'Kumpul 1 cap & 10 mata setiap pesanan. Imbas untuk sertai:'));
-    r.feed(1).qr(loyaltyUrl(), 5).feed(1);
+    r.feed(1).qr(loyaltyUrl(), rc.paperWidth === 80 ? 5 : 4).feed(1);
     r.line(loyaltyUrl().replace(/^https?:\/\//, ''));
     r.hr();
   }
   r.align(1);
   if (rc.footer) wrap(rc.footer, rc.chars).forEach((l) => r.line(l));
   r.feed(4);
-  r.raw(GS, 0x56, 0x42, 0x00); // feed & cut (ignored by printers without a cutter)
+  // Most 58mm portable BLE printers are tear-bar (no cutter) and some reboot on GS V.
+  if (rc.paperWidth === 80) r.raw(GS, 0x56, 0x42, 0x00);
   return Uint8Array.from(r.bytes);
 }
 
@@ -486,7 +602,7 @@ function posReportReceipt(R, { sourceLabel = 'SEMUA (POS + APP)' } = {}) {
   }
 
   r.hr().align(1).line('-- Tamat Laporan --').feed(4);
-  r.raw(GS, 0x56, 0x42, 0x00);
+  if (rc.paperWidth === 80) r.raw(GS, 0x56, 0x42, 0x00);
   return Uint8Array.from(r.bytes);
 }
 
@@ -503,7 +619,8 @@ function testReceipt() {
     .cols('Masa', new Date().toLocaleTimeString('en-MY'))
     .hr()
     .line('1234567890'.repeat(Math.ceil(rc.chars / 10)).slice(0, rc.chars))
-    .align(1).line('Printer sedia digunakan :)').feed(4).raw(GS, 0x56, 0x42, 0x00);
+    .align(1).line('Printer sedia digunakan :)').feed(4);
+  if (rc.paperWidth === 80) r.raw(GS, 0x56, 0x42, 0x00);
   return Uint8Array.from(r.bytes);
 }
 
@@ -541,33 +658,81 @@ async function sendViaBridge(bytes, url) {
 // ---------------------------------------------------------------------------
 let queue = Promise.resolve();
 
+async function writeChunk(ch, part, preferAck) {
+  const canResp = ch.properties?.write && typeof ch.writeValueWithResponse === 'function';
+  const canNoResp = ch.properties?.writeWithoutResponse && typeof ch.writeValueWithoutResponse === 'function';
+
+  if (preferAck && canResp) {
+    try {
+      await ch.writeValueWithResponse(part);
+      return 'ack';
+    } catch (e) {
+      if (isDisconnectError(e)) throw e;
+      // Fall through to writeWithoutResponse on firmware that rejects ACK writes
+    }
+  }
+  if (canNoResp) {
+    try {
+      await ch.writeValueWithoutResponse(part);
+      return 'noresp';
+    } catch (e) {
+      if (isDisconnectError(e)) throw e;
+    }
+  }
+  if (canResp) {
+    await ch.writeValueWithResponse(part);
+    return 'ack';
+  }
+  await ch.writeValue(part);
+  return 'legacy';
+}
+
 async function send(bytes) {
   const env = printerEnv();
-  if (env.method === 'bridge' && env.bridgeUrl && !characteristic) {
+  if (env.method === 'bridge' && env.bridgeUrl && !isLinkLive()) {
     return sendViaBridge(bytes, env.bridgeUrl);
   }
-  if (!characteristic) {
+  if (!isLinkLive()) {
+    characteristic = null;
     await reconnectSaved();
-    if (!characteristic) throw Object.assign(new Error('Printer tidak disambungkan'), { offline: true });
+    if (!isLinkLive()) throw Object.assign(new Error('Printer tidak disambungkan'), { offline: true });
   }
   const ch = characteristic;
-  const canNoResp = ch.properties?.writeWithoutResponse && typeof ch.writeValueWithoutResponse === 'function';
-  const canResp = typeof ch.writeValueWithResponse === 'function';
-  const CHUNK = 20; // safe for Android Chrome and iOS Bluefy BLE printers
-  const delay = isIOS() ? 14 : 8;
-  for (let i = 0; i < bytes.length; i += CHUNK) {
-    const part = bytes.slice(i, i + CHUNK);
-    if (canNoResp) {
-      try {
-        await ch.writeValueWithoutResponse(part);
-        await sleep(delay);
-        continue;
-      } catch {
-        // Fall through to writeValueWithResponse / writeValue on picky BLE stacks
+  const preferAck = !!ch.properties?.write && typeof ch.writeValueWithResponse === 'function';
+  const CHUNK = 20; // universally safe MTU payload across Android Chrome & iOS Bluefy
+  const noRespDelay = isIOS() ? 30 : 22;
+  let sentSincePause = 0;
+
+  try {
+    for (let i = 0; i < bytes.length; i += CHUNK) {
+      const part = bytes.slice(i, i + CHUNK);
+      const mode = await writeChunk(ch, part, preferAck);
+      sentSincePause += part.length;
+      if (i === 0 && part[0] === ESC && part[1] === 0x40) {
+        // Give ESC @ init a short breather before printing text
+        await sleep(60);
+      } else if (mode === 'noresp') {
+        await sleep(noRespDelay);
+        if (sentSincePause >= 160) {
+          // Let cheap printer UART/head buffers drain so BLE doesn't drop mid-receipt
+          await sleep(120);
+          sentSincePause = 0;
+        }
+      } else if (sentSincePause >= 240) {
+        await sleep(60);
+        sentSincePause = 0;
       }
     }
-    if (canResp) await ch.writeValueWithResponse(part);
-    else await ch.writeValue(part);
+    // Let trailing feed settle before the next queued job starts
+    await sleep(200);
+  } catch (e) {
+    if (isDisconnectError(e)) {
+      characteristic = null;
+      emit();
+      scheduleReconnect();
+      throw Object.assign(new Error('Sambungan printer terputus semasa mencetak — menyambung semula…'), { offline: true });
+    }
+    throw e;
   }
 }
 
@@ -594,11 +759,29 @@ export function testBridgePrint(url) {
 }
 
 function flushPending() {
+  if (!pending.length || !isLinkLive()) return;
   const jobs = pending;
   pending = [];
   jobs.forEach((id) => {
+    const tries = (pendingAttempts.get(id) || 0) + 1;
+    if (tries > MAX_PENDING_ATTEMPTS) {
+      pendingAttempts.delete(id);
+      return;
+    }
+    pendingAttempts.set(id, tries);
     const o = Store.order(id);
-    if (o) printOrder(o).catch(() => { pending.push(id); emit(); });
+    if (!o) { pendingAttempts.delete(id); return; }
+    printOrder(o).then(
+      () => pendingAttempts.delete(id),
+      (e) => {
+        if (e.offline && tries < MAX_PENDING_ATTEMPTS) {
+          if (!pending.includes(id)) pending.push(id);
+          emit();
+        } else {
+          pendingAttempts.delete(id);
+        }
+      }
+    );
   });
   emit();
 }
@@ -705,9 +888,10 @@ export function startAutoPrint() {
     known = new Set(Store.orders.map((o) => o.id));
   });
 
-  // Tablet woke up / tab back in front: make sure the printer is still there.
+  // Tablet woke up / tab back in front: make sure the printer link is still live.
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && Store.isStaff() && printerSupported() && localSettings().id && !characteristic) {
+    if (document.visibilityState === 'visible' && Store.isStaff() && printerSupported() && localSettings().id && !isLinkLive()) {
+      retries = 0;
       reconnectSaved();
     }
   });
