@@ -263,7 +263,7 @@ function bindSheetGestures(wrap) {
   // Pull down when the scrollable sheet body is at scrollTop === 0 (touch)
   card.addEventListener('touchstart', (e) => {
     if (sheetState.closing || e.touches.length !== 1) return;
-    if (e.target.closest('[data-sheet-drag], [data-swipe], .h-scroll, textarea, input, select')) return;
+    if (e.target.closest('[data-sheet-drag], .isheet-dock, [data-swipe], .h-scroll, textarea, input, select')) return;
     const scroller = card.querySelector('[data-sheet-scroll]');
     if ((scroller ? scroller.scrollTop : 0) > 2) return;
     const t = e.touches[0];
