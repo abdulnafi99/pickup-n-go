@@ -159,73 +159,125 @@ function resetTicket() {
 }
 
 // ---------------------------------------------------------------------------
-/** Live ticket: what the customer is buying, to check with them before paying. */
-function ticketHTML() {
+function filteredMenu() {
+  const q = pos.q.trim().toLowerCase();
+  return Store.menu
+    .filter((m) => (!pos.cat || m.category === pos.cat) && (!q || `${m.name} ${m.desc || ''} ${m.category || ''}`.toLowerCase().includes(q)))
+    .sort((a, b) => (b.available - a.available) || a.name.localeCompare(b.name));
+}
+
+function menuGridInnerHTML(list = filteredMenu()) {
+  const qtyIn = (id) => pos.lines.filter((l) => l.menuId === id).reduce((s, l) => s + l.qty, 0);
+  if (!list.length) {
+    return `<div class="empty pos-empty"><div class="empty-emoji">🔍</div><h3>Tiada menu dijumpai</h3><p>Cuba kata kunci atau kategori lain.</p>${pos.q || pos.cat ? `<button type="button" class="btn btn-ghost btn-sm" data-pos-reset-filter>Reset penapis</button>` : ''}</div>`;
+  }
+  return `<div class="pos-grid">${list.map((m) => {
+    const n = qtyIn(m.id);
+    const r = priceRange(m);
+    const priceLabel = m.available
+      ? (r.max > r.min ? `<small>dari</small> ${money(r.min)}` : money(r.min))
+      : 'Sold out';
+    return `<button type="button" class="pos-item ${m.available ? '' : 'off'} ${n ? 'in' : ''}" data-pos-add="${esc(m.id)}" ${m.available ? '' : 'disabled'} aria-label="Tambah ${esc(m.name)}">
+      ${n ? `<i class="pos-qty" aria-label="${n} dalam cart">${n}</i>` : ''}
+      <span class="pos-art">${itemVisual(m)}</span>
+      <span class="pos-name">${esc(m.name)}</span>
+      <span class="pos-price">${priceLabel}</span>
+      ${m.available && hasChoices(m) ? `<span class="pos-var-hint">${hasVariations(m) ? 'Variasi' : '+ Add-on'}</span>` : ''}
+    </button>`;
+  }).join('')}</div>`;
+}
+
+/** Right-hand Cart & Detail panel (split-screen on tablet/desktop, dock on phone). */
+function ticketInnerHTML() {
   const lines = ticketLines();
   const count = ticketCount();
-  return `<aside class="pos-ticket ${count ? '' : 'is-empty'} ${pos.ticketOpen ? 'open' : ''}" aria-label="Tiket semasa">
-    <button type="button" class="pt-head" data-t-toggle aria-expanded="${pos.ticketOpen}">
-      <span class="pt-title">${icon.receipt} Tiket <b>${count} item</b></span>
-      <span class="pt-sub">${money(ticketTotal())}</span>
-      <span class="pt-chev">${icon.chevronDown}</span>
-    </button>
+  const sub = ticketTotal();
+  const disc = discountInfo(sub);
+  const net = +(sub - disc.amount).toFixed(2);
+  const hasDuitNow = Store.settings.payments?.duitnow !== false;
+
+  return `
+    <div class="pt-head-wrap">
+      <button type="button" class="pt-head" data-t-toggle aria-expanded="${pos.ticketOpen}">
+        <span class="pt-title">${icon.receipt} <span>Cart &amp; Detail</span><b>${count} item${lines.length ? ` · ${lines.length} baris` : ''}</b></span>
+        <span class="pt-sub">${money(net)}</span>
+        <span class="pt-chev">${icon.chevronDown}</span>
+      </button>
+      ${count ? `<button type="button" class="pt-clear-ico" data-pos-clear title="Kosongkan cart" aria-label="Kosongkan cart">${icon.trash}</button>` : ''}
+    </div>
     ${count ? `<ul class="pt-lines">${lines.map((l) => `<li class="pt-line ${l.key === pos.lastKey ? 'just' : ''}" data-key="${esc(l.key)}">
-        <div class="pt-qty">
-          <button type="button" data-t-dec aria-label="Kurang ${esc(l.item.name)}">${l.qty === 1 ? icon.trash : icon.minus}</button>
-          <output aria-label="Kuantiti">${l.qty}</output>
-          <button type="button" data-t-inc aria-label="Tambah ${esc(l.item.name)}">${icon.plus}</button>
-        </div>
+        <span class="pt-thumb" aria-hidden="true">${itemVisual(l.item)}</span>
         <div class="pt-main">
           <strong>${esc(l.item.name)}</strong>
           ${variantText(l.variant) ? `<small class="pt-var">${esc(variantText(l.variant))}</small>` : ''}
-          ${l.note ? `<small class="pt-note">📝 ${esc(l.note)}</small>` : ''}
-          <small class="muted">${l.qty} × ${money(l.unitPrice)}${hasChoices(l.item) ? ` • <button type="button" class="link-btn" data-t-edit>Ubah</button>` : ''}</small>
+          ${l.note ? `<small class="pt-note">Nota: ${esc(l.note)}</small>` : ''}
+          <small class="muted pt-meta">${money(l.unitPrice)} / unit${hasChoices(l.item) ? ` · <button type="button" class="link-btn" data-t-edit>Ubah</button>` : ''}</small>
         </div>
-        <strong class="pt-total">${money(l.lineTotal)}</strong>
+        <div class="pt-side">
+          <strong class="pt-total">${money(l.lineTotal)}</strong>
+          <div class="pt-qty">
+            <button type="button" data-t-dec aria-label="Kurang ${esc(l.item.name)}">${l.qty === 1 ? icon.trash : icon.minus}</button>
+            <output aria-label="Kuantiti">${l.qty}</output>
+            <button type="button" data-t-inc aria-label="Tambah ${esc(l.item.name)}">${icon.plus}</button>
+          </div>
+        </div>
       </li>`).join('')}</ul>
-      <div class="pt-foot"><span>Subtotal</span><strong>${money(ticketTotal())}</strong></div>
+      <div class="pt-summary">
+        <div class="pt-sum-row"><span>Subtotal</span><span>${money(sub)}</span></div>
+        ${disc.amount ? `<div class="pt-sum-row is-disc"><span>Diskaun (${esc(disc.label)})</span><span>−${money(disc.amount)}</span></div>` : ''}
+        <div class="pt-sum-row is-grand"><span>Jumlah</span><strong>${money(net)}</strong></div>
+      </div>
       <div class="pt-actions">
-        <button type="button" class="btn btn-ghost" data-pos-clear>${icon.trash} Kosongkan</button>
-        <button type="button" class="btn btn-accent btn-lg" data-pos-checkout>${icon.wallet} Bayar ${money(ticketTotal())}</button>
+        ${hasDuitNow ? `<div class="pt-quick-pay">
+          <button type="button" class="btn btn-ghost btn-sm" data-pos-quick-pay="cash">Tunai</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-pos-quick-pay="duitnow">DuitNow QR</button>
+        </div>` : ''}
+        <button type="button" class="btn btn-accent btn-lg pt-pay-btn" data-pos-checkout>${icon.wallet} Bayar ${money(net)}</button>
       </div>`
-    : `<div class="pt-empty">${icon.bag}<p>Tiket kosong</p><small>Tekan menu untuk tambah item. Semak senarai ini dengan pelanggan sebelum bayar.</small></div>`}
-  </aside>`;
+    : `<div class="pt-empty">${icon.bag}<p>Cart kosong</p><small>Tekan item menu di sebelah kiri untuk mula pesanan. Butiran, kuantiti dan jumlah akan dipaparkan di sini.</small></div>`}
+  `;
+}
+
+function ticketHTML() {
+  const count = ticketCount();
+  return `<aside class="pos-ticket ${count ? '' : 'is-empty'} ${pos.ticketOpen ? 'open' : ''}" aria-label="Cart dan butiran pesanan" data-pos-ticket>${ticketInnerHTML()}</aside>`;
+}
+
+function posBarHTML() {
+  const count = ticketCount();
+  const net = payable();
+  return `<div class="pos-bar ${count ? '' : 'empty'}" data-pos-bar>
+    <div class="pos-bar-sum"><small>${count} item</small><strong>${money(net)}</strong></div>
+    ${count ? `<button type="button" class="btn btn-ghost btn-sm" data-pos-clear aria-label="Kosongkan cart">${icon.trash}<span class="hide-sm">Kosongkan</span></button>` : ''}
+    <button type="button" class="btn btn-accent btn-lg" data-pos-checkout ${count ? '' : 'disabled'}>${icon.wallet} Bayar</button>
+  </div>`;
 }
 
 export function posHTML() {
-  const q = pos.q.trim().toLowerCase();
   const cats = categories();
-  const list = Store.menu
-    .filter((m) => (!pos.cat || m.category === pos.cat) && (!q || `${m.name} ${m.desc || ''}`.toLowerCase().includes(q)))
-    .sort((a, b) => (b.available - a.available) || a.name.localeCompare(b.name));
-  const qtyIn = (id) => pos.lines.filter((l) => l.menuId === id).reduce((s, l) => s + l.qty, 0);
+  const list = filteredMenu();
   const count = ticketCount();
-  return `<div class="pos-layout ${count ? 'has-items' : ''} ${pos.ticketOpen ? 'ticket-open' : ''}"><section class="pos">
-    <div class="pos-tools">
-      <div class="search">${icon.search}<input type="search" data-pos-q value="${esc(pos.q)}" placeholder="Cari menu…" autocomplete="off"></div>
-    </div>
-    <div class="chip-scroll pos-cats">
-      <button class="fchip ${!pos.cat ? 'on' : ''}" data-pos-cat="">Semua</button>
-      ${cats.map((c) => `<button class="fchip ${pos.cat === c.id ? 'on' : ''}" data-pos-cat="${esc(c.id)}">${esc(c.icon)} ${esc(c.name)}</button>`).join('')}
-    </div>
-    ${list.length ? `<div class="pos-grid">${list.map((m) => {
-      const n = qtyIn(m.id);
-      return `<button class="pos-item ${m.available ? '' : 'off'} ${n ? 'in' : ''}" data-pos-add="${esc(m.id)}" ${m.available ? '' : 'disabled'} aria-label="Tambah ${esc(m.name)}">
-        ${n ? `<i class="pos-qty">${n}</i>` : ''}
-        <span class="pos-art">${itemVisual(m)}</span>
-        <span class="pos-name">${esc(m.name)}</span>
-        <span class="pos-price">${m.available ? (() => { const r = priceRange(m); return r.max > r.min ? `<small>dari</small> ${money(r.min)}` : money(r.min); })() : 'Sold out'}</span>
-        ${m.available && hasChoices(m) ? `<span class="pos-var-hint">${hasVariations(m) ? 'Pilih variasi' : '+ Add-on'}</span>` : ''}
-      </button>`;
-    }).join('')}</div>` : `<div class="empty"><div class="empty-emoji">🔍</div><h3>Tiada menu</h3><p>Cuba carian atau kategori lain.</p></div>`}
-  </section>
-  ${ticketHTML()}
+  return `<div class="pos-layout ${count ? 'has-items' : ''} ${pos.ticketOpen ? 'ticket-open' : ''}" data-pos-layout>
+    <section class="pos" aria-label="Senarai menu POS">
+      <div class="pos-top">
+        <div class="pos-tools">
+          <div class="search pos-search">
+            ${icon.search}
+            <input type="search" data-pos-q value="${esc(pos.q)}" placeholder="Cari menu… (tekan /)" autocomplete="off" enterkeyhint="search">
+            <button type="button" class="pos-q-clear ${pos.q ? '' : 'hidden'}" data-pos-q-clear aria-label="Kosongkan carian">${icon.x}</button>
+          </div>
+          <span class="pos-count" data-pos-count>${list.length} menu</span>
+        </div>
+        <div class="chip-scroll pos-cats" role="tablist" aria-label="Kategori menu">
+          <button type="button" role="tab" aria-selected="${!pos.cat}" class="fchip ${!pos.cat ? 'on' : ''}" data-pos-cat="">Semua</button>
+          ${cats.map((c) => `<button type="button" role="tab" aria-selected="${pos.cat === c.id}" class="fchip ${pos.cat === c.id ? 'on' : ''}" data-pos-cat="${esc(c.id)}">${esc(c.icon)} ${esc(c.name)}</button>`).join('')}
+        </div>
+      </div>
+      <div class="pos-grid-wrap" data-pos-grid>${menuGridInnerHTML(list)}</div>
+    </section>
+    ${ticketHTML()}
   </div>
-  <div class="pos-bar ${count ? '' : 'empty'}">
-    <div class="pos-bar-sum"><small>${count} item</small><strong>${money(ticketTotal())}</strong></div>
-    ${count ? `<button class="btn btn-ghost btn-sm" data-pos-clear>${icon.trash}<span class="hide-sm">Kosongkan</span></button>` : ''}
-    <button class="btn btn-accent btn-lg" data-pos-checkout ${count ? '' : 'disabled'}>${icon.wallet} Bayar</button>
-  </div>`;
+  ${posBarHTML()}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -604,40 +656,169 @@ function showDone(r) {
 }
 
 // ---------------------------------------------------------------------------
-export function bindPOS(root, ctx) {
+function scrollLastLine(root) {
   const just = $('.pt-line.just', root);
-  if (just) {
-    const list = just.parentElement;
-    list.scrollTop = Math.max(0, just.offsetTop - list.offsetTop - list.clientHeight + just.offsetHeight + 8);
+  if (!just) return;
+  const list = just.parentElement;
+  if (list) list.scrollTop = Math.max(0, just.offsetTop - list.offsetTop - list.clientHeight + just.offsetHeight + 10);
+}
+
+function patchGrid(root) {
+  const list = filteredMenu();
+  const grid = $('[data-pos-grid]', root);
+  if (grid) grid.innerHTML = menuGridInnerHTML(list);
+  const cnt = $('[data-pos-count]', root);
+  if (cnt) cnt.textContent = `${list.length} menu`;
+  const clr = $('[data-pos-q-clear]', root);
+  if (clr) clr.classList.toggle('hidden', !pos.q);
+  root.querySelectorAll('[data-pos-cat]').forEach((b) => {
+    const on = b.dataset.posCat === pos.cat;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+}
+
+function patchItemBadges(root) {
+  const counts = {};
+  pos.lines.forEach((l) => { counts[l.menuId] = (counts[l.menuId] || 0) + l.qty; });
+  root.querySelectorAll('[data-pos-add]').forEach((btn) => {
+    const n = counts[btn.dataset.posAdd] || 0;
+    btn.classList.toggle('in', n > 0);
+    let badge = btn.querySelector('.pos-qty');
+    if (n > 0) {
+      if (!badge) {
+        badge = document.createElement('i');
+        badge.className = 'pos-qty';
+        btn.prepend(badge);
+      }
+      badge.textContent = String(n);
+      badge.setAttribute('aria-label', `${n} dalam cart`);
+    } else if (badge) {
+      badge.remove();
+    }
+  });
+}
+
+function patchTicketAndChrome(root) {
+  const count = ticketCount();
+  const layout = $('[data-pos-layout]', root);
+  if (layout) {
+    layout.classList.toggle('has-items', count > 0);
+    layout.classList.toggle('ticket-open', !!pos.ticketOpen);
   }
+  const ticket = $('[data-pos-ticket]', root);
+  if (ticket) {
+    ticket.classList.toggle('is-empty', !count);
+    ticket.classList.toggle('open', !!pos.ticketOpen);
+    ticket.innerHTML = ticketInnerHTML();
+    scrollLastLine(root);
+  }
+  const bar = $('[data-pos-bar]', root);
+  if (bar) bar.outerHTML = posBarHTML();
+  // Sync drawer badge count without rerendering the entire staff shell
+  const navBtn = root.querySelector('.admin-nav [data-mode="pos"]');
+  if (navBtn) {
+    let nc = navBtn.querySelector('.nav-count');
+    if (count > 0) {
+      if (!nc) { nc = document.createElement('i'); nc.className = 'nav-count'; navBtn.append(nc); }
+      nc.textContent = String(count);
+    } else if (nc) {
+      nc.remove();
+    }
+  }
+  patchItemBadges(root);
+}
+
+export function bindPOS(root, ctx) {
+  void ctx;
+  scrollLastLine(root);
   const input = $('[data-pos-q]', root);
-  input?.addEventListener('input', () => { pos.q = input.value; ctx.refresh({ keepFocus: '[data-pos-q]' }); });
+  const syncAll = () => { patchGrid(root); patchTicketAndChrome(root); };
+
+  input?.addEventListener('input', () => {
+    pos.q = input.value;
+    patchGrid(root);
+  });
+  input?.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && pos.q) {
+      e.preventDefault();
+      pos.q = '';
+      input.value = '';
+      patchGrid(root);
+    }
+  });
+  // Quick keyboard shortcut: press "/" on desktop/tablet to search immediately
+  const onKey = (e) => {
+    if (e.key !== '/' || !root.isConnected || !$('[data-pos-layout]', root)) return;
+    const tag = document.activeElement?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.querySelector('.modal-backdrop')) return;
+    e.preventDefault();
+    input?.focus();
+    input?.select?.();
+  };
+  if (window.__pngPosKeyHandler) window.removeEventListener('keydown', window.__pngPosKeyHandler);
+  window.__pngPosKeyHandler = onKey;
+  window.addEventListener('keydown', onKey);
+
   root.addEventListener('click', async (e) => {
-    const add = e.target.closest('[data-pos-add]');
+    const t = e.target;
+    if (t.closest('[data-pos-q-clear]')) {
+      pos.q = '';
+      if (input) { input.value = ''; input.focus(); }
+      return patchGrid(root);
+    }
+    if (t.closest('[data-pos-reset-filter]')) {
+      pos.q = ''; pos.cat = '';
+      if (input) input.value = '';
+      return patchGrid(root);
+    }
+    const add = t.closest('[data-pos-add]');
     if (add) {
       const m = Store.menuItem(add.dataset.posAdd);
-      if (m && m.available && hasChoices(m)) return openVariantPicker(m.id, () => ctx.refresh());
+      if (m && m.available && hasChoices(m)) return openVariantPicker(m.id, () => patchTicketAndChrome(root));
       addItem(add.dataset.posAdd);
+      add.classList.remove('pop');
+      void add.offsetWidth;
       add.classList.add('pop');
-      return ctx.refresh();
+      return patchTicketAndChrome(root);
     }
-    const cat = e.target.closest('[data-pos-cat]');
-    if (cat) { pos.cat = cat.dataset.posCat; return ctx.refresh(); }
-    if (e.target.closest('[data-t-toggle]')) { pos.ticketOpen = !pos.ticketOpen; return ctx.refresh(); }
-    const tl = e.target.closest('.pt-line');
+    const cat = t.closest('[data-pos-cat]');
+    if (cat) {
+      pos.cat = cat.dataset.posCat;
+      patchGrid(root);
+      const wrap = $('[data-pos-grid]', root);
+      if (wrap) wrap.scrollTop = 0;
+      return;
+    }
+    if (t.closest('[data-t-toggle]')) {
+      if (window.matchMedia('(max-width: 767px)').matches) {
+        pos.ticketOpen = !pos.ticketOpen;
+        return patchTicketAndChrome(root);
+      }
+      return;
+    }
+    const tl = t.closest('.pt-line');
     if (tl) {
       const line = pos.lines.find((x) => x.key === tl.dataset.key);
       if (!line) return;
-      if (e.target.closest('[data-t-inc]')) { setQty(line.key, line.qty + 1); pos.lastKey = line.key; return ctx.refresh(); }
-      if (e.target.closest('[data-t-dec]')) { setQty(line.key, line.qty - 1); pos.lastKey = ''; return ctx.refresh(); }
-      if (e.target.closest('[data-t-edit]')) return openVariantPicker(line.menuId, () => ctx.refresh(), line.key);
+      if (t.closest('[data-t-inc]')) { setQty(line.key, line.qty + 1); pos.lastKey = line.key; return patchTicketAndChrome(root); }
+      if (t.closest('[data-t-dec]')) { setQty(line.key, line.qty - 1); pos.lastKey = ''; return patchTicketAndChrome(root); }
+      if (t.closest('[data-t-edit]')) return openVariantPicker(line.menuId, () => patchTicketAndChrome(root), line.key);
       return;
     }
-    if (e.target.closest('[data-pos-clear]')) {
-      if (await confirmDialog('Kosongkan tiket semasa?', { ok: 'Kosongkan', danger: true })) { resetTicket(); ctx.refresh(); }
+    if (t.closest('[data-pos-clear]')) {
+      if (await confirmDialog('Kosongkan semua item dalam cart?', { ok: 'Kosongkan', danger: true })) {
+        resetTicket();
+        syncAll();
+      }
       return;
     }
-    if (e.target.closest('[data-pos-checkout]')) openCheckout(() => ctx.refresh());
+    const qp = t.closest('[data-pos-quick-pay]');
+    if (qp) {
+      pos.method = qp.dataset.posQuickPay;
+      return openCheckout(syncAll);
+    }
+    if (t.closest('[data-pos-checkout]')) return openCheckout(syncAll);
   });
 }
 
