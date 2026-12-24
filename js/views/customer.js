@@ -473,29 +473,9 @@ export const item = {
             ${addonsHTML(m, itemState.variant, { esc, money })}
           </div>` : ''}
 
-          <div class="isheet-order">
-            <div class="qty-row">
-              <div class="stepper big">
-                <button type="button" data-qty="-1" aria-label="Decrease">${icon.minus}</button>
-                <output data-qty-out>${itemState.qty}</output>
-                <button type="button" data-qty="1" aria-label="Increase">${icon.plus}</button>
-              </div>
-              <div class="line-total"><small>Total</small><strong data-total>${money(price * itemState.qty)}</strong></div>
-            </div>
-
-            <div class="isheet-note">
-              <label for="item-note-field">Special note <small>(optional)</small></label>
-              <textarea id="item-note-field" class="input dark" data-note rows="2" maxlength="140" placeholder="e.g. Less ice, no sugar, separate syrup">${esc(itemState.note)}</textarea>
-            </div>
-
-            ${m.available
-              ? `<div class="swipe" data-swipe role="group" aria-label="Add to cart">
-                  <div class="swipe-fill"></div>
-                  <button type="button" class="swipe-thumb" data-swipe-thumb aria-label="Add to cart">${icon.chevronRight}${icon.chevronRight}</button>
-                  <span class="swipe-text">Slide to add • <b data-total>${money(price * itemState.qty)}</b></span>
-                </div>
-                <button type="button" class="btn btn-accent btn-block" data-add-now>Add to Cart</button>`
-              : `<div class="soldout-box">This item is sold out today. Check back soon!</div>`}
+          <div class="isheet-note-card">
+            <label for="item-note-field">${icon.edit} <span>Special note <small>(optional)</small></span></label>
+            <input type="text" id="item-note-field" class="input" data-note maxlength="140" value="${esc(itemState.note)}" placeholder="e.g. Less ice, no sugar, separate syrup" autocomplete="off">
           </div>
 
           ${related.length ? `<div class="isheet-related">
@@ -504,6 +484,31 @@ export const item = {
           </div>` : ''}
         </div>
       </div>
+
+      <footer class="isheet-dock">
+        ${m.available
+          ? `<div class="isheet-dock-row">
+              <div class="isheet-qty" role="group" aria-label="Quantity">
+                <button type="button" data-qty="-1" aria-label="Decrease quantity">${icon.minus}</button>
+                <output data-qty-out>${itemState.qty}</output>
+                <button type="button" data-qty="1" aria-label="Increase quantity">${icon.plus}</button>
+              </div>
+              <div class="isheet-slide" data-swipe role="button" tabindex="0" aria-label="Slide or tap to add to cart">
+                <div class="isheet-slide-fill" data-swipe-fill></div>
+                <span class="isheet-slide-label" data-swipe-label>
+                  <span class="isheet-slide-hint">Slide to add</span>
+                  <span class="isheet-slide-dot">•</span>
+                  <strong data-total>${money(price * itemState.qty)}</strong>
+                </span>
+                <span class="isheet-slide-done" aria-hidden="true">${icon.check} Added!</span>
+                <div class="isheet-slide-thumb" data-swipe-thumb aria-hidden="true">
+                  <span class="isheet-slide-arrows">${icon.chevronRight}${icon.chevronRight}</span>
+                  <span class="isheet-slide-check">${icon.check}</span>
+                </div>
+              </div>
+            </div>`
+          : `<div class="isheet-soldout-bar">This item is sold out today — check back soon!</div>`}
+      </footer>
     </section>`;
   },
   mount(root, ctx) {
@@ -523,7 +528,8 @@ export const item = {
       $$('[data-total]', root).forEach((el) => (el.textContent = money(p)));
       const headPrice = $('[data-unit-price]', root);
       if (headPrice) headPrice.textContent = money(unit);
-      $('[data-qty-out]', root).textContent = itemState.qty;
+      const qtyOut = $('[data-qty-out]', root);
+      if (qtyOut) qtyOut.textContent = itemState.qty;
     };
 
     root.addEventListener('click', async (e) => {
@@ -560,13 +566,16 @@ export const item = {
         if (navigator.share) navigator.share({ title: m.name, text }).catch(() => {});
         else openWhatsApp(waLink('', text));
       }
-      if (e.target.closest('[data-add-now]')) addToCart();
     });
     $('[data-note]', root)?.addEventListener('input', (e) => (itemState.note = e.target.value));
 
+    let adding = false;
     const addToCart = () => {
       const fresh = Store.menuItem(m.id);
-      if (!fresh?.available) return toast('Sorry, this item just sold out.', 'error');
+      if (!fresh?.available) {
+        adding = false;
+        return toast('Sorry, this item just sold out.', 'error');
+      }
       window.__pngMainItemAdded = fresh.id;
       try {
         Cart.add(fresh, itemState.qty, { ...itemState.variant }, itemState.note);
@@ -581,47 +590,122 @@ export const item = {
       updateTotals();
     };
 
-    // Slide-to-add interaction (tap also works for accessibility)
+    // GPU-accelerated smooth slide-to-add (also supports quick tap & keyboard)
     const swipe = $('[data-swipe]', root);
     if (swipe) {
       const thumb = $('[data-swipe-thumb]', swipe);
-      const fill = $('.swipe-fill', swipe);
-      let startX = 0, x = 0, dragging = false, moved = false;
-      const max = () => swipe.clientWidth - thumb.offsetWidth - 8;
-      const set = (v, anim) => {
-        thumb.style.transition = fill.style.transition = anim ? 'transform .3s, width .3s' : 'none';
-        thumb.style.transform = `translateX(${v}px)`;
-        fill.style.width = `${v + thumb.offsetWidth + 4}px`;
-      };
-      thumb.addEventListener('pointerdown', (e) => {
-        dragging = true; moved = false; startX = e.clientX - x;
-        thumb.setPointerCapture(e.pointerId);
-      });
-      thumb.addEventListener('pointermove', (e) => {
-        if (!dragging) return;
-        x = Math.max(0, Math.min(max(), e.clientX - startX));
-        if (x > 4) moved = true;
-        set(x);
-      });
-      const end = () => {
-        if (!dragging) return;
-        dragging = false;
-        if (x > max() * 0.7) {
-          set(max(), true);
-          swipe.classList.add('done');
-          addToCart();
-          setTimeout(() => { swipe.classList.remove('done'); x = 0; set(0, true); }, 700);
-        } else {
-          x = 0; set(0, true);
+      const fill = $('[data-swipe-fill]', swipe);
+      const label = $('[data-swipe-label]', swipe);
+      let startX = 0;
+      let startY = 0;
+      let lastX = 0;
+      let lastT = 0;
+      let vx = 0;
+      let x = 0;
+      let maxDist = 1;
+      let dragging = false;
+      let moved = false;
+
+      const measureMax = () => Math.max(1, swipe.clientWidth - (thumb.offsetWidth || 40) - 8);
+
+      const setPos = (val, max, animate = false, durMs = 280) => {
+        const p = Math.min(1, Math.max(0, val / max));
+        const ease = animate ? `transform ${durMs}ms cubic-bezier(.22, 1, .36, 1), opacity ${durMs}ms ease` : 'none';
+        thumb.style.transition = ease;
+        fill.style.transition = ease;
+        if (label) label.style.transition = animate ? `opacity ${Math.round(durMs * 0.75)}ms ease, transform ${durMs}ms cubic-bezier(.22, 1, .36, 1)` : 'none';
+
+        thumb.style.transform = `translate3d(${val.toFixed(1)}px, 0, 0)`;
+        fill.style.transform = `translate3d(${(val - max).toFixed(1)}px, 0, 0)`;
+        fill.style.opacity = val <= 0.5 ? '0' : Math.min(1, 0.3 + p * 0.7).toFixed(3);
+        if (label) {
+          label.style.opacity = Math.max(0, 1 - p * 1.15).toFixed(3);
+          label.style.transform = `translate3d(${(p * 12).toFixed(1)}px, 0, 0)`;
         }
       };
-      thumb.addEventListener('pointerup', end);
-      thumb.addEventListener('pointercancel', end);
-      thumb.addEventListener('click', (e) => {
-        if (moved) { e.preventDefault(); return; }
-        addToCart();
+
+      const completeSlide = (viaTap = false) => {
+        if (adding) return;
+        adding = true;
+        maxDist = measureMax();
+        x = maxDist;
+        const glideMs = viaTap ? 220 : 170;
+        setPos(maxDist, maxDist, true, glideMs);
+        if (!viaTap) swipe.classList.add('done');
+        if (navigator.vibrate) navigator.vibrate(18);
+        setTimeout(() => {
+          swipe.classList.add('done');
+          addToCart();
+          setTimeout(() => {
+            if (!swipe.isConnected) return;
+            swipe.classList.remove('done');
+            x = 0;
+            adding = false;
+            setPos(0, measureMax(), true, 300);
+          }, 680);
+        }, viaTap ? 165 : 45);
+      };
+
+      swipe.addEventListener('pointerdown', (e) => {
+        if (adding || e.button > 0) return;
+        maxDist = measureMax();
+        dragging = true;
+        moved = false;
+        startX = lastX = e.clientX;
+        startY = e.clientY;
+        lastT = performance.now();
+        vx = 0;
+        x = 0;
+        swipe.setPointerCapture?.(e.pointerId);
       });
-      $('.swipe-text', swipe).addEventListener('click', addToCart);
+
+      swipe.addEventListener('pointermove', (e) => {
+        if (!dragging || adding) return;
+        const dx = e.clientX - startX;
+        const dy = e.clientY - startY;
+        if (!moved) {
+          if (Math.hypot(dx, dy) < 5) return;
+          moved = true;
+          swipe.classList.add('is-dragging');
+        }
+        const now = performance.now();
+        const dt = now - lastT;
+        if (dt > 0) vx = vx * 0.65 + ((e.clientX - lastX) / dt) * 0.35;
+        lastX = e.clientX;
+        lastT = now;
+        x = Math.max(0, Math.min(maxDist, dx));
+        setPos(x, maxDist, false);
+      });
+
+      const finish = (cancelled = false) => {
+        if (!dragging) return;
+        dragging = false;
+        swipe.classList.remove('is-dragging');
+        if (cancelled) {
+          x = 0;
+          setPos(0, maxDist, true, 280);
+          return;
+        }
+        if (!moved) {
+          completeSlide(true);
+          return;
+        }
+        if (x >= maxDist * 0.56 || (x >= maxDist * 0.2 && vx > 0.38)) {
+          completeSlide(false);
+        } else {
+          x = 0;
+          setPos(0, maxDist, true, 300);
+        }
+      };
+
+      swipe.addEventListener('pointerup', () => finish(false));
+      swipe.addEventListener('pointercancel', () => finish(true));
+      swipe.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          completeSlide(true);
+        }
+      });
     }
   },
 };
