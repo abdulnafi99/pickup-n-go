@@ -7,7 +7,7 @@ import { Store } from '../store.js';
 import { esc, money, todayStr, addDays, fmtDate, fmtDateTime, parseDate } from '../utils.js';
 import { icon, badge, toast } from '../ui.js';
 import { variantText } from '../cart.js';
-import { printerState, printerSupported, connectPrinter, printOrder, printPosReportThermal } from '../printer.js';
+import { printerState, connectPrinter, printOrder, printPosReportThermal } from '../printer.js';
 import { printReceipt } from './shared.js';
 
 export const POS_PAY = { cash: 'Tunai', duitnow: 'DuitNow QR', online: 'Online' };
@@ -246,7 +246,8 @@ export function printPosReport(date, src = 'all') {
   }
   const row = (l, v, b = false) => `<tr><td>${b ? `<b>${l}</b>` : l}</td><td class="r">${b ? `<b>${v}</b>` : v}</td></tr>`;
   const title = src === 'pos' ? 'LAPORAN JUALAN POS' : src === 'app' ? 'LAPORAN ORDER APP' : 'LAPORAN JUALAN HARIAN';
-  root.innerHTML = `<div class="print-receipt">
+  const paperW = Number(s.receipt?.paperWidth) === 80 ? 80 : 58;
+  root.innerHTML = `<div class="print-receipt w-${paperW}">
     <h2>${esc(s.shopName)}</h2>
     <p class="c"><b>${title}</b><br>${SRC_TITLE[src] || 'POS + Order App'}<br>${fmtDate(date)}<br><small>Dicetak ${fmtDateTime(Date.now())}</small></p>
     <hr>
@@ -264,23 +265,24 @@ export function printPosReport(date, src = 'all') {
     <hr><p><b>Bayaran</b></p>
     <table>${R.pay.map((p) => row(`${p.label} (${p.n})`, money(p.v))).join('')}</table>
     ${R.discounts.length ? `<hr><p><b>Diskaun</b></p><table>${R.discounts.map((d) => row(`${esc(d.label)} (${d.n})`, `-${money(d.v)}`)).join('')}</table>` : ''}
-    <hr><p><b>Item</b></p>
-    <table>${R.topItems.map((x) => row(`${x.qty}× ${esc(x.name)}`, money(x.v))).join('')}</table>
     ${R.staff.length ? `<hr><p><b>Staff / Sumber</b></p><table>${R.staff.map((x) => row(`${esc(x.name)} (${x.n})`, money(x.v))).join('')}</table>` : ''}
     <hr><p class="c">— Tamat laporan —</p>
   </div>`;
   setTimeout(() => window.print(), 150);
 }
 
-/** Print daily summary straight to paired 58mm Bluetooth thermal receipt printer. */
+/** Print daily summary straight to paired 58mm/80mm Bluetooth thermal receipt printer (or Bridge). */
 export async function printPosReportViaPrinter(date, src = 'all') {
   const R = posReport(date, src);
   if (!R.all.length) return toast('Tiada transaksi untuk dicetak pada tarikh ini.', 'error');
-  if (!printerSupported()) {
-    toast('Printer resit Bluetooth memerlukan Chrome di Android. Membuka cetak pelayar…');
+  const pr = printerState();
+  if (!pr.supported && !(pr.iosMethod === 'bridge' && pr.bridgeUrl)) {
+    toast(pr.ios
+      ? 'Di iOS, guna Bluefy untuk Bluetooth terus. Membuka cetak AirPrint / pelayar…'
+      : 'Web Bluetooth tidak tersedia. Membuka cetak pelayar…');
     return printPosReport(date, src);
   }
-  if (!printerState().connected) {
+  if (pr.iosMethod !== 'bridge' && !pr.connected) {
     await connectPrinter();
   }
   await printPosReportThermal(R, { sourceLabel: (SRC_TITLE[src] || 'POS + ORDER APP').toUpperCase() });
@@ -291,11 +293,14 @@ export async function printPosReportViaPrinter(date, src = 'all') {
 export async function printSingleOrderViaPrinter(orderId) {
   const o = Store.order(orderId);
   if (!o) return toast('Pesanan tidak dijumpai.', 'error');
-  if (!printerSupported()) {
-    toast('Printer resit Bluetooth memerlukan Chrome di Android. Membuka cetak resit…');
+  const pr = printerState();
+  if (!pr.supported && !(pr.iosMethod === 'bridge' && pr.bridgeUrl)) {
+    toast(pr.ios
+      ? 'Di iOS, guna Bluefy untuk Bluetooth terus. Membuka cetak resit…'
+      : 'Web Bluetooth tidak tersedia. Membuka cetak resit…');
     return printReceipt(o);
   }
-  if (!printerState().connected) {
+  if (pr.iosMethod !== 'bridge' && !pr.connected) {
     await connectPrinter();
   }
   await printOrder(o, { reprint: true });

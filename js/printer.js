@@ -480,11 +480,6 @@ function posReportReceipt(R, { sourceLabel = 'SEMUA (POS + APP)' } = {}) {
     R.discounts.forEach((d) => r.cols(`${d.label} (${d.n})`, `-${money(d.v)}`));
   }
 
-  if (R.topItems?.length) {
-    r.hr().bold(true).line('Item Dijual').bold(false);
-    R.topItems.forEach((it) => r.cols(`${it.qty}x ${it.name}`, money(it.v)));
-  }
-
   if (R.staff?.length) {
     r.hr().bold(true).line('Staff / Sumber').bold(false);
     R.staff.forEach((s) => r.cols(`${s.name} (${s.n})`, money(s.v)));
